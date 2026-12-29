@@ -1,6 +1,7 @@
-"""웹 화면과 API. 지금은 로그인 없이 한 PC 안에서 쓰는 형태다(기본 주소 127.0.0.1).
+"""웹 화면과 API. 기본은 로그인 없이 한 PC 안에서 쓰는 형태다(기본 주소 127.0.0.1).
 
-여러 회사에 서비스로 팔려면 로그인·권한·회사별 접근 제한을 먼저 붙여야 한다.
+G2B_APP_PASSWORD 를 정하면 비밀번호 하나로 잠근다. 여러 회사에 서비스로 팔려면
+사람별 계정과 회사별 접근 제한을 먼저 붙여야 한다.
 """
 from __future__ import annotations
 
@@ -10,11 +11,11 @@ import threading
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import db, service, market
+from . import auth, db, service, market
 from .assistant import GUIDE, Assistant, AssistantError
 from .config import Settings, get_settings
 from .g2b_client import G2BClient
@@ -76,6 +77,10 @@ class MemoIn(BaseModel):
 
 class KeywordIn(BaseModel):
     keyword: str = Field(min_length=1, max_length=60)
+
+
+class LoginIn(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
 
 
 class ChatIn(BaseModel):
@@ -141,6 +146,49 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
             task.cancel()
 
     app = FastAPI(title="나라장터 납품 비서", lifespan=lifespan)
+
+    # ---- 로그인 ------------------------------------------------------------
+    throttle = auth.Throttle()
+    open_paths = {"/api/session", "/api/login", "/api/logout"}
+
+    def session_key() -> bytes:
+        with open_db() as conn:
+            return auth.signing_key(conn, settings.app_password)
+
+    def logged_in(request: Request) -> bool:
+        return not settings.app_password or auth.token_ok(session_key(), request.cookies.get(auth.COOKIE))
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/") and path not in open_paths and not logged_in(request):
+            return JSONResponse({"detail": "로그인이 필요합니다."}, status_code=401)
+        return await call_next(request)
+
+    @app.get("/api/session")
+    def session(request: Request):
+        return {"login_required": bool(settings.app_password), "logged_in": logged_in(request)}
+
+    @app.post("/api/login")
+    def login(body: LoginIn, request: Request, response: Response):
+        if not settings.app_password:
+            return {"ok": True}
+        wait = throttle.locked_for()
+        if wait:
+            raise HTTPException(429, f"비밀번호를 여러 번 틀렸습니다. {wait // 60 + 1}분 뒤에 다시 해 주세요.")
+        if not auth.password_ok(settings.app_password, body.password):
+            throttle.fail()
+            raise HTTPException(401, "비밀번호가 맞지 않습니다.")
+        throttle.reset()
+        https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        response.set_cookie(auth.COOKIE, auth.make_token(session_key()), max_age=auth.TTL_SECONDS,
+                            httponly=True, samesite="strict", secure=https, path="/")  # fmt: skip
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(response: Response):
+        response.delete_cookie(auth.COOKIE, path="/")
+        return {"ok": True}
 
     @app.get("/")
     def index():

@@ -118,6 +118,7 @@
   <select id="company"></select>
   <button id="editCompany">회사 설정</button>
   <button id="addCompany">회사 추가</button>
+  <button id="logoutBtn" hidden>로그아웃</button>
   <span class="grow"></span>
   <span class="sub" id="lastSync"></span>
   <button class="primary" id="syncBtn">지금 가져오기</button>
@@ -225,6 +226,13 @@
     <div class="row"><button class="primary" id="cSubmit">등록</button><span class="sub">사업자등록번호가 없으면 회사 이름이 정확히 같은 건만 찾습니다.</span></div>
   </form>
 </dialog>
+<dialog id="loginDlg" aria-labelledby="lTitle">
+  <div class="dhead"><h3 id="lTitle">로그인</h3></div>
+  <form class="dbody" id="loginForm">
+    <label class="field">비밀번호<input name="password" type="password" required autocomplete="current-password"></label>
+    <div class="row"><button class="primary">들어가기</button><span class="sub" id="loginMsg" role="alert"></span></div>
+  </form>
+</dialog>
 <div id="toast" role="status"></div>
 
 <script>
@@ -235,6 +243,7 @@ const state = { meta: null, companies: [], companyId: null, view: "delivery", op
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (res.status === 401 && !path.startsWith("/api/login")) showLogin();
   if (!res.ok) {
     let msg = `요청이 실패했습니다 (${res.status})`;
     try { const j = await res.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
@@ -492,8 +501,21 @@ async function sendChat(text) {
 $("chatForm").onsubmit = (e) => { e.preventDefault(); sendChat($("chatInput").value); };
 function buildHints() { ["이번 주 납기 뭐 있어?", "접수 안 한 건 있어?", "새 입찰공고 있어?", "요즘 어디가 많이 사?", "지체상금은 어떻게 계산해?"].filter((h, i) => state.meta.sales_features || (i !== 2 && i !== 3)).forEach((h) => { const b = document.createElement("button"); b.type = "button"; b.textContent = h; b.onclick = () => sendChat(h); $("hints").appendChild(b); }); }
 
-(async () => {
+function showLogin() { const d = $("loginDlg"); if (!d.open) { $("loginMsg").textContent = ""; d.showModal(); d.querySelector("input").focus(); } }
+$("loginDlg").addEventListener("cancel", (e) => e.preventDefault());  // Esc 로 닫히지 않게
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api("/api/login", { method: "POST", body: { password: e.target.password.value } }); e.target.reset(); $("loginDlg").close(); await boot(); }
+  catch (err) { $("loginMsg").textContent = err.message; }
+};
+$("logoutBtn").onclick = async () => { await api("/api/logout", { method: "POST" }); location.reload(); };
+
+async function boot() {
   try {
+    const s = await api("/api/session");
+    $("logoutBtn").hidden = !s.login_required;
+    if (s.login_required && !s.logged_in) { showLogin(); return; }
+    if (state.meta) { await loadCompanies(); await refresh(); return; }
     state.meta = await api("/api/meta");
     // 영업 기회·시장 현황은 서버 설정으로 켰을 때만 보인다.
     if (!state.meta.sales_features) document.querySelectorAll('.tabs [data-view="opps"], .tabs [data-view="market"]').forEach((t) => (t.hidden = true));
@@ -501,7 +523,8 @@ function buildHints() { ["이번 주 납기 뭐 있어?", "접수 안 한 건 �
     $("statusFilter").innerHTML += state.meta.statuses.map((s) => `<option value="${s.code}">${esc(s.label)}</option>`).join("");
     await loadCompanies(); await refresh();
   } catch (e) { $("banners").innerHTML = `<div class="banner err">${esc(e.message)}</div>`; }
-})();
+}
+boot();
 </script>
 </body>
 </html>

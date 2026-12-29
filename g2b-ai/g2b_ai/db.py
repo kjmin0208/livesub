@@ -74,6 +74,10 @@ def delay_penalty(amt, days_late: int) -> int | None:
     return int(min(amt * DELAY_RATE_PER_DAY * days_late, amt * DELAY_CAP))
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS companies (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,

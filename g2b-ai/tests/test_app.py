@@ -191,3 +191,45 @@ def test_sales_features_off_by_default(env, monkeypatch):
     names = [t["name"] for t in fake.requests[0]["tools"]]
     assert len(names) == 6 and "get_market" not in names
     assert "영업 기회" not in fake.requests[0]["system"].split("<업무_안내>")[0]
+
+
+def test_login_gate(env, monkeypatch):
+    """비밀번호를 정하면 로그인 전에는 자료를 볼 수 없다."""
+    from g2b_ai import auth
+
+    monkeypatch.setenv("G2B_APP_PASSWORD", "길고-남이-모르는-비밀번호")
+    settings = get_settings()
+    with TestClient(create_app(settings)) as web:
+        assert web.get("/").status_code == 200  # 화면 틀은 열리지만
+        assert web.get("/api/session").json() == {"login_required": True, "logged_in": False}
+        for path in ("/api/meta", "/api/companies", f"/api/companies/{env[2]}/requests", "/api/guide"):
+            assert web.get(path).status_code == 401, path
+        assert web.post("/api/companies", json={"name": "몰래"}).status_code == 401
+        assert web.post("/api/login", json={"password": "틀림"}).status_code == 401
+        assert web.post("/api/login", json={"password": "길고-남이-모르는-비밀번호"}).status_code == 200
+        assert web.get("/api/session").json()["logged_in"] is True
+        assert web.get("/api/companies").status_code == 200
+        cookie = web.cookies.get(auth.COOKIE)
+        web.post("/api/logout")
+        assert web.get("/api/companies").status_code == 401
+
+        # 손댄 쿠키와 기한이 지난 쿠키는 통하지 않는다.
+        web.cookies.set(auth.COOKIE, cookie[:-1] + ("0" if cookie[-1] != "0" else "1"))
+        assert web.get("/api/companies").status_code == 401
+        key = auth.signing_key(env[1], settings.app_password)
+        assert auth.token_ok(key, cookie) and not auth.token_ok(key, cookie, now=float(cookie.split(".")[0]) + 1)
+        # 비밀번호를 바꾸면 예전 로그인은 풀린다.
+        assert not auth.token_ok(auth.signing_key(env[1], "다른 비밀번호"), cookie)
+
+        # 연달아 틀리면 잠시 막고, 그동안은 맞는 비밀번호도 받지 않는다.
+        web.cookies.clear()
+        for _ in range(auth.MAX_FAILS):
+            assert web.post("/api/login", json={"password": "틀림"}).status_code == 401
+        assert web.post("/api/login", json={"password": "길고-남이-모르는-비밀번호"}).status_code == 429
+
+
+def test_serve_refuses_open_host_without_password(env, capsys):
+    from g2b_ai.__main__ import main
+
+    assert main(["serve", "--host", "0.0.0.0"]) == 2
+    assert "G2B_APP_PASSWORD" in capsys.readouterr().err

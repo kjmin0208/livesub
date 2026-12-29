@@ -76,6 +76,9 @@ def main(argv: list[str] | None = None) -> int:
 
         from .app import create_app
 
+        if args.host not in ("127.0.0.1", "localhost", "::1") and not settings.app_password:
+            print("다른 PC나 인터넷에서 들어올 수 있게 열려면 먼저 .env 에 G2B_APP_PASSWORD(화면 비밀번호)를 정해 주세요.", file=sys.stderr)
+            return 2
         uvicorn.run(create_app(settings), host=args.host, port=args.port)
         return 0
 

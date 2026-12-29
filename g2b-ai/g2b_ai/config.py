@@ -63,6 +63,8 @@ class Settings:
     assistant_model: str
     # 영업 기회·시장 현황(입찰공고·사전규격·발주계획 찾기, 다른 업체 납품 모으기). 기본은 꺼 둔다.
     sales_features: bool = False
+    # 화면 비밀번호. 정하면 로그인해야 쓸 수 있다. 인터넷에 올릴 때는 반드시 정한다.
+    app_password: str = ""
 
     @property
     def has_service_key(self) -> bool:
@@ -95,5 +97,6 @@ def get_settings() -> Settings:
         smtp_password=env("G2B_SMTP_PASSWORD", ""),
         smtp_from=env("G2B_SMTP_FROM", "").strip(),
         assistant_model=env("G2B_ASSISTANT_MODEL", "claude-opus-5-6").strip(),
+        app_password=env("G2B_APP_PASSWORD", ""),
         sales_features=env("G2B_SALES_FEATURES", "").strip().lower() in ("1", "true", "yes", "on"),
     )
