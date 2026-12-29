@@ -3,8 +3,8 @@
   serve         웹 화면을 연다 (기본 http://127.0.0.1:8000)
   demo          예시 자료를 넣는다 (실제 조달 자료 아님)
   add-company   회사를 등록한다
-  check         공공데이터포털 인증키가 잘 되는지 한 번 불러 본다
-  sync          조달청에서 납품요구를 가져온다
+  check         공공데이터포털 인증키로 쓰는 조회들이 열려 있는지 하나씩 불러 본다
+  sync          조달청에서 납품요구와 영업 기회를 가져온다
 """
 from __future__ import annotations
 
@@ -12,11 +12,41 @@ import argparse
 import sys
 from datetime import date, timedelta
 
-from . import db
+from . import db, market
 from .config import get_settings
-from .g2b_client import G2BClient, G2BError
+from .g2b_client import BID, PLAN, PRESPEC, SHOP, G2BClient, G2BError
 from .notify import Notifier
 from .sync import sync_company
+
+
+def check(client: G2BClient) -> int:
+    """쓰는 조회 네 가지를 한 번씩 불러 본다. 오픈API 마다 활용신청이 따로라서 하나씩 확인한다."""
+    day = db.today_kst() - timedelta(days=2)
+    ym = day.strftime("%Y%m")
+    ymd, rng = day.strftime("%Y%m%d"), {"inqryBgnDt": day.strftime("%Y%m%d") + "0000", "inqryEndDt": day.strftime("%Y%m%d") + "2359"}
+    probes = [
+        ("납품요구 (쇼핑몰 품목정보 서비스) — 꼭 필요", SHOP, "getDlvrReqInfoList", {"inqryDiv": 1, "inqryBgnDate": ymd, "inqryEndDate": ymd},
+         lambda r: f"{r.get('dlvrReqNo')} / {r.get('dminsttNm')} / {r.get('corpNm')}"),
+        ("입찰공고 (입찰공고정보서비스) — 영업 기회용", BID, "getBidPblancListInfoThngPPSSrch02", {"inqryDiv": 1, **rng},
+         lambda r: f"{r.get('bidNtceNo')} / {r.get('bidNtceNm')}"),
+        ("사전규격 (사전규격정보서비스) — 영업 기회용", PRESPEC, "getPublicPrcureThngInfoThngPPSSrch", {"inqryDiv": 1, **rng},
+         lambda r: f"{r.get('bfSpecRgstNo')} / {r.get('prdctClsfcNoNm')}"),
+        ("발주계획 (발주계획현황서비스) — 영업 기회용", PLAN, "getOrderPlanSttusListThngPPSSrch", {**rng, "orderBgnYm": ym, "orderEndYm": ym},
+         lambda r: f"{r.get('orderInsttNm')} / {r.get('bizNm')}"),
+    ]  # fmt: skip
+    client.max_retries = 1  # 연결이 한 번 끊기는 정도는 다시 해 본다
+    worst = 0
+    for i, (label, service, op, params, show) in enumerate(probes):
+        try:
+            rows, total = client._call(service, op, {**params, "pageNo": 1, "numOfRows": 2})
+        except G2BError as e:
+            print(f"[안 됨] {label}\n        {e} [{e.code}]")
+            worst = max(worst, 1 if i == 0 else 0)
+            continue
+        print(f"[됨]    {label}: {day} 기준 {total:,}건" + (f" (예: {show(rows[0])})" if rows else ""))
+    if worst == 0:
+        print("\n'안 됨'이 있으면 data.go.kr 에서 그 오픈API의 활용신청을 했는지 확인하세요. 신청 직후 한두 시간은 안 될 수 있습니다.")
+    return worst
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,19 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     client = G2BClient(settings.service_key, page_size=settings.page_size)
     if args.cmd == "check":
-        day = db.today_kst() - timedelta(days=2)
-        try:
-            client.page_size = 3
-            rows, total = client._call("at/ShoppingMallPrdctInfoService", "getDlvrReqInfoList", {
-                "inqryDiv": 1, "inqryBgnDate": day.strftime("%Y%m%d"), "inqryEndDate": day.strftime("%Y%m%d"),
-                "pageNo": 1, "numOfRows": 3})  # fmt: skip
-        except G2BError as e:
-            print(f"인증키 확인 실패: {e} [{e.code}]", file=sys.stderr)
-            return 1
-        print(f"인증키가 잘 됩니다. {day} 접수 납품요구는 전국 {total:,}건입니다.")
-        for r in rows:
-            print(f"  예: {r.get('dlvrReqNo')} / {r.get('dminsttNm')} / {r.get('corpNm')} / {r.get('dlvrReqAmt')}원")
-        return 0
+        return check(client)
     if args.cmd == "sync":
         notifier = Notifier(settings)
         companies = [c for c in db.list_companies(conn) if not c["is_demo"] and (args.company is None or c["id"] == args.company)]
@@ -85,8 +103,13 @@ def main(argv: list[str] | None = None) -> int:
         failed = False
         for c in companies:
             result = sync_company(conn, client, c["id"], settings, start=args.start, end=args.end)
+            watch = market.sync_opportunities(conn, client, c["id"], settings)
             sent = notifier.deliver(conn, c["id"])
             print(f"[{c['name']}] {result.summary()} / 알림 발송 {sent['sent']}건")
+            if watch["keywords"]:
+                print(f"  영업 기회: 키워드 {watch['keywords']}개로 {watch['found']}건을 보고 새로 {watch['new']}건을 찾았습니다.")
+            for kind, msg in watch["errors"].items():
+                print(f"  {kind}을(를) 가져오지 못했습니다: {msg}", file=sys.stderr)
             failed = failed or bool(result.error)
         return 1 if failed else 0
     return 0
