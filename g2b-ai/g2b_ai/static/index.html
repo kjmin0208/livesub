@@ -68,6 +68,13 @@
   .two h3 { font-size: 13.5px; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #fafbfc; }
   .bar { height: 6px; border-radius: 3px; background: #c9d6ee; margin-top: 4px; } .bar.ours { background: var(--brand); }
   #oppRows td:first-child, #oppRows td:nth-child(4), #oppRows button, #mktRecent td:first-child { white-space: nowrap; }
+  .guide { padding: 6px 18px 18px; line-height: 1.65; }
+  .guide h3 { font-size: 16px; margin: 22px 0 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .guide h4 { font-size: 14.5px; margin: 16px 0 6px; }
+  .guide p { margin: 8px 0; } .guide ul, .guide ol { margin: 6px 0; padding-left: 22px; } .guide li { margin: 4px 0; }
+  .guide table { margin: 8px 0; border: 1px solid var(--line); } .guide td, .guide th { font-size: 14px; }
+  .tag { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11.5px; font-weight: 600; background: var(--mute-bg); color: var(--sub); white-space: nowrap; }
+  .tag.src { background: var(--ok-bg); color: var(--ok); } .tag.sec { background: var(--warn-bg); color: var(--warn); } .tag.fld { background: #e8f0fd; color: #173f80; }
   tr.static { cursor: default; } tr.static:hover { background: transparent; }
   .next { margin-top: 3px; }
   @media (max-width: 720px) { .two { grid-template-columns: 1fr; } .two > div + div { border-left: 0; border-top: 1px solid var(--line); } }
@@ -120,12 +127,13 @@
     <button role="tab" data-view="delivery" aria-selected="true">납품 관리</button>
     <button role="tab" data-view="opps" aria-selected="false">영업 기회</button>
     <button role="tab" data-view="market" aria-selected="false">시장 현황</button>
+    <button role="tab" data-view="guide" aria-selected="false">업무 안내</button>
   </div>
   <section class="tiles" aria-label="현황" data-for="delivery">
     <button class="tile" data-filter="open"><div class="sub">진행 중</div><div class="num" id="tOpen">-</div><div class="sub" id="tAmount"></div></button>
     <button class="tile" data-filter="new"><div class="sub">접수 대기</div><div class="num" id="tNew">-</div><div class="sub">나라장터에서 접수 필요</div></button>
-    <button class="tile warn" data-filter="soon"><div class="sub">7일 안에 납기</div><div class="num" id="tSoon">-</div><div class="sub">아직 납품 전</div></button>
-    <button class="tile bad" data-filter="overdue"><div class="sub">납기 지남</div><div class="num" id="tOver">-</div><div class="sub">아직 납품 전</div></button>
+    <button class="tile warn" data-filter="soon"><div class="sub">7일 안에 납기</div><div class="num" id="tSoon">-</div><div class="sub">검사검수 신청 전</div></button>
+    <button class="tile bad" data-filter="overdue"><div class="sub">납기 지남</div><div class="num" id="tOver">-</div><div class="sub">검사검수 신청 전</div></button>
     <button class="tile" data-filter="all"><div class="sub">전체 보기</div><div class="num" id="tAll">-</div><div class="sub">완료·취소 포함</div></button>
   </section>
   <div class="cols">
@@ -174,6 +182,11 @@
       <h2 style="border-top:1px solid var(--line);">다른 업체의 최근 납품요구</h2>
       <div class="tablewrap"><table><thead><tr><th>요구일</th><th>수요기관 · 건명</th><th>업체</th><th>품목</th><th class="num">금액</th></tr></thead><tbody id="mktRecent"></tbody></table></div>
       <div class="empty" id="mktEmpty" hidden></div>
+    </section>
+
+    <section class="card" data-for="guide" hidden>
+      <h2>나라장터 업무 안내 <span class="sub">납품업체가 알아야 할 절차와 기한</span></h2>
+      <div class="guide" id="guideBody"></div>
     </section>
     </div>
     <aside style="display:grid; gap:16px;">
@@ -234,7 +247,7 @@ const company = () => state.companies.find((c) => c.id === state.companyId);
 function dday(r) {
   if (r.status === "done") return `<span class="badge ok">완료</span>`;
   if (r.status === "canceled") return `<span class="badge">취소</span>`;
-  if (r.delivery_pending === false) return `<span class="badge ok">납품함</span>`;
+  if (r.deadline_open === false) return `<span class="badge ok">검수 신청함</span>`;
   if (r.days_left == null) return `<span class="badge">기한 미상</span>`;
   if (r.days_left < 0) return `<span class="badge bad">지남 D+${-r.days_left}</span>`;
   if (r.days_left === 0) return `<span class="badge bad">오늘</span>`;
@@ -281,10 +294,36 @@ function showView(view) {
   state.view = view;
   document.querySelectorAll("[data-for]").forEach((el) => (el.hidden = el.dataset.for !== view));
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
+  if (view === "guide") loadGuide().catch((e) => toast(e.message));
   if (state.companyId == null) return;
   if (view === "opps") loadOpps().catch((e) => toast(e.message));
   if (view === "market") loadMarket().catch((e) => toast(e.message));
 }
+// 업무 안내(마크다운)를 화면용으로 바꾼다. 먼저 전부 이스케이프한 뒤 필요한 표시만 살린다.
+function mdInline(t) {
+  return esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[(원문|2차|실무)([^\]]*)\]/g, (m, k, rest) => `<span class="tag ${{ "원문": "src", "2차": "sec", "실무": "fld" }[k]}" title="${k === "원문" ? "원문을 직접 읽어 확인" : k === "2차" ? "보도·해설로만 확인. 원문 대조 필요" : "담당자가 알려 준 내용"}">${k}${rest}</span>`);
+}
+function renderGuide(md) {
+  const out = []; let list = null, table = null, para = [];
+  const flush = () => {
+    if (para.length) { out.push(`<p>${mdInline(para.join(" "))}</p>`); para = []; }
+    if (list) { out.push(`<${list.tag}>${list.items.map((i) => `<li>${mdInline(i)}</li>`).join("")}</${list.tag}>`); list = null; }
+    if (table) { const [head, ...rows] = table; out.push(`<div class="tablewrap"><table><thead><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr class="static">${r.map((c) => `<td>${mdInline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`); table = null; }
+  };
+  for (const raw of md.split("\n")) {
+    const line = raw.trimEnd(); let m;
+    if (!line.trim()) { flush(); continue; }
+    if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); if (m[1].length > 1) out.push(`<h${m[1].length + 1}>${mdInline(m[2])}</h${m[1].length + 1}>`); continue; }
+    if (line.startsWith("|")) { if (para.length || list) flush(); const cells = line.split("|").slice(1, -1).map((c) => c.trim()); if (!cells.every((c) => /^-+$/.test(c))) (table = table || []).push(cells); continue; }
+    if ((m = line.match(/^(\s*)(-|\d+\.)\s+(.*)$/))) { if (para.length || table) flush(); const tag = m[2] === "-" ? "ul" : "ol"; if (m[1].length >= 2 && list) { list.items[list.items.length - 1] += " " + m[3]; continue; } if (list && list.tag !== tag) flush(); (list = list || { tag, items: [] }).items.push(m[3]); continue; }
+    if (list && /^\s+/.test(raw)) { list.items[list.items.length - 1] += " " + line.trim(); continue; }
+    if (list || table) flush();
+    para.push(line.trim());
+  }
+  flush(); return out.join("");
+}
+async function loadGuide() { if (!state.guide) state.guide = (await api("/api/guide")).markdown; $("guideBody").innerHTML = renderGuide(state.guide); }
 function dueBadge(o) {
   if (!o.due_date) return "";
   if (o.kind === "plan") return `<span class="badge">${esc(o.due_date.slice(0, 7))} 예정</span>`;
@@ -322,8 +361,8 @@ async function loadMarket() {
 const FILTERS = {
   open: ["진행 중인 납품요구", (r) => !["done", "canceled"].includes(r.status)],
   new: ["접수 대기 (나라장터에서 접수가 필요한 건)", (r) => r.status === "new"],
-  soon: ["7일 안에 납기인 건", (r) => r.delivery_pending && r.days_left != null && r.days_left >= 0 && r.days_left <= 7],
-  overdue: ["납기가 지났는데 아직 납품 전인 건", (r) => r.delivery_pending && r.days_left != null && r.days_left < 0],
+  soon: ["7일 안에 납기인 건", (r) => r.deadline_open && r.days_left != null && r.days_left >= 0 && r.days_left <= 7],
+  overdue: ["납기가 지났는데 검사검수 신청 전인 건", (r) => r.deadline_open && r.days_left != null && r.days_left < 0],
   all: ["전체 납품요구", () => true],
 };
 function renderRows() {
@@ -357,7 +396,7 @@ async function openDetail(no) {
   const log = d.status_log.map((s) => `<tr><td>${new Date(s.at).toLocaleString("ko-KR", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(s.from_label)} → ${esc(s.to_label)}</td><td>${esc(s.actor)}</td><td>${esc(s.memo)}</td></tr>`).join("");
   $("dBody").innerHTML = `
     <dl class="kv">
-      <dt>납품기한</dt><dd>${esc(d.deadline || "미상")} ${dday(d)}</dd>
+      <dt>납품기한</dt><dd>${esc(d.deadline || "미상")} ${dday(d)}${d.penalty_estimate ? `<div class="sub">지체상금 추정 약 ${won(d.penalty_estimate)} (하루 0.075%, 상한 30% 기준. 실제 요율은 계약서를 따르고, 기한 연장이 승인되면 붙지 않습니다)</div>` : ""}</dd>
       <dt>수요기관</dt><dd>${esc(d.dminstt_nm)} <span class="sub">${esc(d.region)} · ${esc(d.dminstt_div)}</span></dd>
       <dt>납품요구번호</dt><dd>${esc(d.dlvr_req_no)} <span class="sub">(${esc(d.chg_ord)}차)</span></dd>
       <dt>금액</dt><dd>${won(d.amt)}</dd>
@@ -430,7 +469,7 @@ async function sendChat(text) {
   $("chatSend").disabled = false; $("chatInput").focus();
 }
 $("chatForm").onsubmit = (e) => { e.preventDefault(); sendChat($("chatInput").value); };
-["이번 주 납기 뭐 있어?", "접수 안 한 건 있어?", "새 입찰공고 있어?", "요즘 어디가 많이 사?"].forEach((h) => { const b = document.createElement("button"); b.type = "button"; b.textContent = h; b.onclick = () => sendChat(h); $("hints").appendChild(b); });
+["이번 주 납기 뭐 있어?", "접수 안 한 건 있어?", "새 입찰공고 있어?", "요즘 어디가 많이 사?", "지체상금은 어떻게 계산해?"].forEach((h) => { const b = document.createElement("button"); b.type = "button"; b.textContent = h; b.onclick = () => sendChat(h); $("hints").appendChild(b); });
 
 (async () => {
   try {

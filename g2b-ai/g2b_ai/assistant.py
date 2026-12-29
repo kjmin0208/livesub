@@ -9,7 +9,11 @@ import json
 from collections import OrderedDict
 from typing import Any
 
+from pathlib import Path
+
 from . import db, market, service
+
+GUIDE = (Path(__file__).parent / "knowledge.md").read_text(encoding="utf-8")
 
 SYSTEM = """당신은 조달청 나라장터에 납품하는 중소기업 담당자를 돕는 업무 비서입니다. \
 이 회사는 나라장터 종합쇼핑몰에서 수요기관(관공서)의 납품요구를 받아 물품을 납품합니다. \
@@ -41,6 +45,10 @@ SYSTEM = """당신은 조달청 나라장터에 납품하는 중소기업 담당
 자료에 없는 것은 짐작하지 말고 없다고 말하세요. 금액은 원 단위로 쉼표를 넣어 쓰고, \
 납품기한은 날짜와 함께 남은 일수(예: D-3, 지남 D+2)를 붙이세요. 답은 평문으로 쓰고, \
 여러 건을 나열할 때만 줄을 나눠 간단한 목록으로 쓰세요."""
+
+GUIDE_NOTE = """조달 절차나 제도를 물으면 아래 업무 안내를 바탕으로 답하세요. 안내에서 [2차]로 표시된 내용이나 숫자를 말할 때는 \
+원문 확인이 필요하다고 한마디 덧붙이고, 안내에 없는 제도·기한·요율은 짐작하지 말고 모른다고 하세요. \
+표시([원문] 등)를 그대로 읽어 주지 말고 "계약조건에서 확인된 내용", "보도로만 확인된 내용"처럼 풀어서 말하세요."""
 
 _STATUS_ENUM = [code for code, _ in db.STATUSES]
 
@@ -242,7 +250,7 @@ class Assistant:
         # 실패하면 대화 기록을 건드리지 않도록 사본에서 작업한다.
         messages = [*history, {"role": "user", "content": text}]
         actions: list[dict] = []
-        system = f"{SYSTEM}\n\n지금 돕는 회사: {company['name']}"
+        system = f"{SYSTEM}\n\n{GUIDE_NOTE}\n\n<업무_안내>\n{GUIDE}\n</업무_안내>\n\n지금 돕는 회사: {company['name']}"
 
         for _ in range(self.MAX_STEPS):
             response = self._create(system, messages)

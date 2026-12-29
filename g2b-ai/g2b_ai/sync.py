@@ -187,13 +187,14 @@ def check_deadlines(conn, company_id: int, today: date, alert_days: tuple[int, .
     """아직 납품 전인 건의 납품기한을 보고 임박·지남 알림을 만든다. 같은 알림은 한 번만."""
     made = 0
     for r in db.list_requests(conn, company_id, open_only=True):
-        if not r["deadline"] or r["status"] not in db.BEFORE_DELIVERY:
+        if not r["deadline"] or r["status"] not in db.DEADLINE_OPEN:
             continue
         left = (date.fromisoformat(r["deadline"]) - today).days
         who = f"{r['dminstt_nm']} · {r['name']}".strip(" ·")
         body = f"납품요구번호 {r['dlvr_req_no']} / 납품기한 {r['deadline']} / {_won(r['amt'])} / 현재 단계 {db.STATUS_LABEL[r['status']]}"
         if left < 0:
             key, title = f"overdue:{r['dlvr_req_no']}:{r['deadline']}", f"납품기한 지남(D+{-left}): {who}"
+            body += " / 지체상금이 하루 단위로 붙을 수 있습니다. 수요기관과 납품기한 연장을 협의했는지 확인하세요"
         else:
             hit = [t for t in alert_days if left <= t]
             if not hit:
@@ -207,7 +208,7 @@ def check_deadlines(conn, company_id: int, today: date, alert_days: tuple[int, .
 
 
 def check_stale_steps(conn, company_id: int, today: date) -> int:
-    """접수·검사검수 신청·대금 청구를 며칠째 안 하고 있으면 한 번 알려 준다."""
+    """접수·검사검수 신청·대금 청구를 며칠째 안 하고 있거나, 검사·지급이 기한을 넘기면 한 번 알려 준다."""
     made = 0
     for r in db.list_requests(conn, company_id, open_only=True):
         limit = db.STALE_DAYS.get(r["status"])
@@ -223,7 +224,7 @@ def check_stale_steps(conn, company_id: int, today: date) -> int:
             continue
         who = f"{r['dminstt_nm']} · {r['name']}".strip(" ·")
         title = f"{days}일째 {db.STATUS_LABEL[r['status']]} 단계: {who}"
-        body = f"납품요구번호 {r['dlvr_req_no']} / 할 일: {db.NEXT_ACTION[r['status']]}"
+        body = f"납품요구번호 {r['dlvr_req_no']} / 할 일: {db.STALE_NOTE.get(r['status']) or db.NEXT_ACTION[r['status']]}"
         if db.add_event(conn, company_id, "todo", f"stale:{r['dlvr_req_no']}:{r['status']}", title, body, r["dlvr_req_no"]):
             made += 1
     conn.commit()

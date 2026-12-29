@@ -56,14 +56,37 @@ def test_unaccepted_request_is_nagged_once(conn):
     assert "검사검수" in todo()[0]["body"]
 
 
-def test_deadline_stops_mattering_after_delivery(conn):
-    cid = seed(conn)
+def test_deadline_matters_until_inspection_is_requested(conn):
+    cid = seed(conn)  # 납품기한 2025-12-31, 금액 33,845,520원
     db.set_status(conn, cid, NO, "delivered")
-    assert check_deadlines(conn, cid, date(2026, 1, 5), (7, 3, 1, 0)) == 0  # 납품했으면 납기 지남 알림 없음
-    ov = service.overview(conn, cid, today=date(2026, 1, 5))
+    # 납품만 하고 검사검수 신청을 안 했으면 여전히 기한 대상이다.
+    row = service.requests(conn, cid, today=date(2026, 1, 10))[0]
+    assert (row["deadline_open"], row["days_left"], row["next_short"]) == (True, -10, "검사검수 신청")
+    assert row["penalty_estimate"] == int(33845520 * 0.00075 * 10)  # 하루 0.075% 추정
+    assert service.overview(conn, cid, today=date(2026, 1, 10))["overdue_count"] == 1
+    assert check_deadlines(conn, cid, date(2026, 1, 10), (7, 3, 1, 0)) == 1
+
+    db.set_status(conn, cid, NO, "inspection")
+    row = service.requests(conn, cid, today=date(2026, 1, 20))[0]
+    assert row["deadline_open"] is False and row["penalty_estimate"] is None
+    ov = service.overview(conn, cid, today=date(2026, 1, 20))
     assert (ov["open_count"], ov["overdue_count"], ov["due_soon_count"]) == (1, 0, 0)
-    row = service.requests(conn, cid, today=date(2026, 1, 5))[0]
-    assert row["delivery_pending"] is False and row["next_short"] == "검사검수 신청"
+    assert check_deadlines(conn, cid, date(2026, 1, 20), (7, 3, 1, 0)) == 0
+
+    assert db.delay_penalty(1_000_000, 1000) == 300_000 and db.delay_penalty(1_000_000, 0) is None  # 상한 30%
+
+
+def test_overdue_inspection_and_payment_are_flagged(conn):
+    cid = seed(conn)
+    todo = lambda: [e["body"] for e in db.list_events(conn, cid) if e["kind"] == "todo"]
+    db.set_status(conn, cid, NO, "inspection")
+    conn.execute("UPDATE delivery_requests SET status_updated_at='2025-07-01T09:00:00+00:00'")
+    assert check_stale_steps(conn, cid, date(2025, 7, 14)) == 0
+    assert check_stale_steps(conn, cid, date(2025, 7, 15)) == 1 and "14일" in todo()[0]
+    db.set_status(conn, cid, NO, "billed")
+    conn.execute("UPDATE delivery_requests SET status_updated_at='2025-07-20T09:00:00+00:00'")
+    assert check_stale_steps(conn, cid, date(2025, 7, 26)) == 0
+    assert check_stale_steps(conn, cid, date(2025, 7, 27)) == 1 and "5영업일" in todo()[0]
 
 
 # ---- 영업 기회 -----------------------------------------------------------------

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import db, service, market
-from .assistant import Assistant, AssistantError
+from .assistant import GUIDE, Assistant, AssistantError
 from .config import Settings, get_settings
 from .g2b_client import G2BClient
 from .notify import Notifier
@@ -132,6 +132,11 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/guide")
+    def guide():
+        """나라장터 업무 안내(마크다운 원문)."""
+        return {"markdown": GUIDE}
 
     @app.get("/api/meta")
     def meta():

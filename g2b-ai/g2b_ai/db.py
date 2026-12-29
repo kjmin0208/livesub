@@ -25,16 +25,20 @@ STATUSES: list[tuple[str, str]] = [
 ]
 STATUS_LABEL = dict(STATUSES)
 CLOSED = ("done", "canceled")
-# 아직 납품 전이라 납품기한을 챙겨야 하는 단계
-BEFORE_DELIVERY = ("new", "accepted")
+# 납품기한을 챙겨야 하는 단계. 기한 안에 물품과 검사서류를 내고 검사검수를 신청해야
+# 지체가 아니므로(물품구매계약 일반조건 제12조, 조달청 특수조건 제10조), 신청 전까지가 대상이다.
+DEADLINE_OPEN = ("new", "accepted", "delivered")
+# 지체상금 추정에 쓰는 하루 요율(국가계약 물품 0.075%). 실제 요율은 계약서를 따른다. 상한은 30%.
+DELAY_RATE_PER_DAY = 0.00075
+DELAY_CAP = 0.30
 # 단계별로 담당자가 다음에 할 일
 NEXT_ACTION = {
     "new": "나라장터에서 납품요구서를 접수하세요. 접수해야 검사검수 신청과 물품납품영수증 처리를 할 수 있습니다.",
     "accepted": "납품기한 안에 납품하세요.",
-    "delivered": "나라장터에서 검사검수를 신청하세요.",
-    "inspection": "수요기관의 검사·검수를 기다립니다. 끝나면 물품납품영수증을 처리하세요.",
+    "delivered": "납품기한 안에 나라장터에서 검사검수를 신청하세요. 기한 안에 신청해 합격해야 지체가 아닙니다.",
+    "inspection": "수요기관의 검사·검수를 기다립니다(통지받고 14일 이내가 원칙). 끝나면 물품납품영수증을 처리하세요.",
     "receipt": "대금을 청구하세요.",
-    "billed": "입금을 확인한 뒤 완료로 바꾸세요.",
+    "billed": "입금을 확인한 뒤 완료로 바꾸세요(청구 후 5영업일 이내 지급이 원칙).",
     "done": "",
     "canceled": "",
 }
@@ -49,7 +53,19 @@ NEXT_SHORT = {
     "canceled": "",
 }
 # 이 단계에 이만큼(일) 머물면 "아직 안 하셨어요" 알림을 한 번 보낸다.
-STALE_DAYS = {"new": 2, "delivered": 2, "receipt": 3}
+# 검사검수 신청 뒤 14일, 대금 청구 뒤 7일(5영업일)은 계약조건의 처리 기한을 넘긴 경우다.
+STALE_DAYS = {"new": 2, "delivered": 2, "inspection": 14, "receipt": 3, "billed": 7}
+STALE_NOTE = {
+    "inspection": "검사 기한(14일)이 지났습니다. 수요기관에 검사·검수 진행을 확인해 보세요.",
+    "billed": "지급 기한(청구 후 5영업일)이 지났습니다. 입금됐는지 확인하고, 안 됐으면 수요기관에 문의하세요.",
+}
+
+
+def delay_penalty(amt, days_late: int) -> int | None:
+    """납품기한을 넘긴 날수로 지체상금을 어림한다(금액 × 일수 × 하루 요율, 30% 상한). 추정값이다."""
+    if not amt or days_late <= 0:
+        return None
+    return int(min(amt * DELAY_RATE_PER_DAY * days_late, amt * DELAY_CAP))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies (
