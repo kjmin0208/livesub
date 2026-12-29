@@ -9,20 +9,47 @@ from zoneinfo import ZoneInfo
 
 KST = ZoneInfo("Asia/Seoul")
 
-# 회사 안에서 쓰는 진행 단계. 나라장터 화면의 공식 상태와는 별개이며,
-# 지금은 담당자가 직접 바꾼다(공개 자료에는 접수·검수·대금 진행 상태가 없다).
+# 납품요구 한 건이 밟는 단계. 나라장터 종합쇼핑몰의 실제 순서를 따른다:
+# 납품요구서 수신 → 접수 → 납품 → 검사검수 신청 → 물품납품영수증 → 대금 청구.
+# 접수를 해야 뒤의 검사검수 신청과 물품납품영수증 처리를 할 수 있다(업체 실무 확인).
+# 공개 자료에는 이 진행 상태가 없어서, 단계는 담당자가 여기에 직접 기록한다.
 STATUSES: list[tuple[str, str]] = [
-    ("new", "신규"),
-    ("accepted", "접수"),
-    ("preparing", "납품 준비"),
+    ("new", "접수 대기"),
+    ("accepted", "접수 완료"),
     ("delivered", "납품 완료"),
-    ("inspection", "검사·검수 요청"),
+    ("inspection", "검사검수 신청"),
+    ("receipt", "물품납품영수증"),
     ("billed", "대금 청구"),
     ("done", "완료"),
     ("canceled", "취소"),
 ]
 STATUS_LABEL = dict(STATUSES)
 CLOSED = ("done", "canceled")
+# 아직 납품 전이라 납품기한을 챙겨야 하는 단계
+BEFORE_DELIVERY = ("new", "accepted")
+# 단계별로 담당자가 다음에 할 일
+NEXT_ACTION = {
+    "new": "나라장터에서 납품요구서를 접수하세요. 접수해야 검사검수 신청과 물품납품영수증 처리를 할 수 있습니다.",
+    "accepted": "납품기한 안에 납품하세요.",
+    "delivered": "나라장터에서 검사검수를 신청하세요.",
+    "inspection": "수요기관의 검사·검수를 기다립니다. 끝나면 물품납품영수증을 처리하세요.",
+    "receipt": "대금을 청구하세요.",
+    "billed": "입금을 확인한 뒤 완료로 바꾸세요.",
+    "done": "",
+    "canceled": "",
+}
+NEXT_SHORT = {
+    "new": "나라장터에서 접수",
+    "accepted": "납품",
+    "delivered": "검사검수 신청",
+    "inspection": "검수 뒤 물품납품영수증",
+    "receipt": "대금 청구",
+    "billed": "입금 확인",
+    "done": "",
+    "canceled": "",
+}
+# 이 단계에 이만큼(일) 머물면 "아직 안 하셨어요" 알림을 한 번 보낸다.
+STALE_DAYS = {"new": 2, "delivered": 2, "receipt": 3}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies (
@@ -133,6 +160,54 @@ CREATE TABLE IF NOT EXISTS sync_runs (
     changed_count INTEGER NOT NULL DEFAULT 0,
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS watch_keywords (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    keyword TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_checked_date TEXT,
+    UNIQUE (company_id, keyword)
+);
+-- 관심 키워드에 걸린 입찰공고(bid)·사전규격(prespec)·발주계획(plan)
+CREATE TABLE IF NOT EXISTS opportunities (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    kind TEXT NOT NULL,
+    ext_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    org TEXT NOT NULL DEFAULT '',
+    amount INTEGER,
+    posted_date TEXT,
+    due_date TEXT,
+    due_label TEXT NOT NULL DEFAULT '',
+    method TEXT NOT NULL DEFAULT '',
+    product TEXT NOT NULL DEFAULT '',
+    contact TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    keyword TEXT NOT NULL DEFAULT '',
+    raw TEXT,
+    first_seen_at TEXT NOT NULL,
+    dismissed_at TEXT,
+    UNIQUE (company_id, kind, ext_id)
+);
+-- 같은 품목을 다른 업체가 납품한 내역(시장 현황). 우리 건을 훑을 때 함께 걸러 둔다.
+CREATE TABLE IF NOT EXISTS market_requests (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    dlvr_req_no TEXT NOT NULL,
+    chg_ord TEXT NOT NULL DEFAULT '00',
+    rcpt_date TEXT,
+    name TEXT NOT NULL DEFAULT '',
+    corp_nm TEXT NOT NULL DEFAULT '',
+    corp_bizno TEXT NOT NULL DEFAULT '',
+    dminstt_nm TEXT NOT NULL DEFAULT '',
+    region TEXT NOT NULL DEFAULT '',
+    product TEXT NOT NULL DEFAULT '',
+    qty REAL,
+    amt INTEGER,
+    UNIQUE (company_id, dlvr_req_no)
+);
+CREATE INDEX IF NOT EXISTS idx_market_company_date ON market_requests (company_id, rcpt_date);
 CREATE INDEX IF NOT EXISTS idx_requests_company_deadline ON delivery_requests (company_id, deadline);
 CREATE INDEX IF NOT EXISTS idx_events_company ON events (company_id, created_at);
 """
@@ -153,6 +228,8 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    # 예전 단계 이름 정리: '납품 준비'는 '접수 완료'에 합쳤다.
+    conn.execute("UPDATE delivery_requests SET status='accepted' WHERE status='preparing'")
     conn.commit()
     return conn
 

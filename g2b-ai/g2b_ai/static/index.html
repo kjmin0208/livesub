@@ -11,6 +11,7 @@
     --bad: #b42318; --bad-bg: #fde8e6; --ok: #17663a; --ok-bg: #e3f4ea; --mute-bg: #eef0f4;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif; }
   button, select, input, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 12px; }
@@ -35,6 +36,7 @@
   .tile.bad .num { color: var(--bad); } .tile.warn .num { color: var(--warn); }
   .tile[aria-pressed="true"] { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+  .cols > div { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
   .card > h2 { font-size: 15px; margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
   .card > h2 .grow { flex: 1; }
@@ -53,6 +55,22 @@
   .badge.bad { background: var(--bad-bg); color: var(--bad); } .badge.warn { background: var(--warn-bg); color: var(--warn); }
   .badge.ok { background: var(--ok-bg); color: var(--ok); } .badge.new { background: #e8f0fd; color: #173f80; }
   td select, dd select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tabs button { border-radius: 999px; padding: 7px 16px; font-weight: 600; color: var(--sub); }
+  .tabs button[aria-selected="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--mute-bg); border-radius: 999px; padding: 3px 6px 3px 11px; font-size: 13.5px; }
+  .chip button { border: 0; background: transparent; padding: 0 5px; color: var(--sub); font-size: 15px; line-height: 1; }
+  .seg button { padding: 5px 11px; font-size: 13.5px; } .seg button[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); font-weight: 600; }
+  .note { padding: 10px 14px; color: var(--sub); font-size: 13px; border-bottom: 1px solid var(--line); }
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
+  .two > div + div { border-left: 1px solid var(--line); }
+  .two h3 { font-size: 13.5px; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #fafbfc; }
+  .bar { height: 6px; border-radius: 3px; background: #c9d6ee; margin-top: 4px; } .bar.ours { background: var(--brand); }
+  #oppRows td:first-child, #oppRows td:nth-child(4), #oppRows button, #mktRecent td:first-child { white-space: nowrap; }
+  tr.static { cursor: default; } tr.static:hover { background: transparent; }
+  .next { margin-top: 3px; }
+  @media (max-width: 720px) { .two { grid-template-columns: 1fr; } .two > div + div { border-left: 0; border-top: 1px solid var(--line); } }
   .empty { padding: 28px 14px; text-align: center; color: var(--sub); }
   .events { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; }
   .events li { padding: 9px 14px; border-bottom: 1px solid var(--line); }
@@ -98,15 +116,21 @@
 </header>
 <main>
   <div id="banners"></div>
-  <section class="tiles" aria-label="현황">
+  <div class="tabs" role="tablist" aria-label="화면">
+    <button role="tab" data-view="delivery" aria-selected="true">납품 관리</button>
+    <button role="tab" data-view="opps" aria-selected="false">영업 기회</button>
+    <button role="tab" data-view="market" aria-selected="false">시장 현황</button>
+  </div>
+  <section class="tiles" aria-label="현황" data-for="delivery">
     <button class="tile" data-filter="open"><div class="sub">진행 중</div><div class="num" id="tOpen">-</div><div class="sub" id="tAmount"></div></button>
-    <button class="tile" data-filter="new"><div class="sub">새로 들어온 건</div><div class="num" id="tNew">-</div><div class="sub">아직 접수 전</div></button>
-    <button class="tile warn" data-filter="soon"><div class="sub">7일 안에 납기</div><div class="num" id="tSoon">-</div><div class="sub">오늘 포함</div></button>
-    <button class="tile bad" data-filter="overdue"><div class="sub">납기 지남</div><div class="num" id="tOver">-</div><div class="sub">확인 필요</div></button>
+    <button class="tile" data-filter="new"><div class="sub">접수 대기</div><div class="num" id="tNew">-</div><div class="sub">나라장터에서 접수 필요</div></button>
+    <button class="tile warn" data-filter="soon"><div class="sub">7일 안에 납기</div><div class="num" id="tSoon">-</div><div class="sub">아직 납품 전</div></button>
+    <button class="tile bad" data-filter="overdue"><div class="sub">납기 지남</div><div class="num" id="tOver">-</div><div class="sub">아직 납품 전</div></button>
     <button class="tile" data-filter="all"><div class="sub">전체 보기</div><div class="num" id="tAll">-</div><div class="sub">완료·취소 포함</div></button>
   </section>
   <div class="cols">
-    <section class="card">
+    <div>
+    <section class="card" data-for="delivery">
       <h2><span id="listTitle">진행 중인 납품요구</span><span class="grow"></span><span class="sub" id="listCount"></span></h2>
       <div class="toolbar">
         <input type="search" id="q" placeholder="기관, 건명, 품목, 번호로 찾기" aria-label="찾기">
@@ -114,12 +138,44 @@
       </div>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>납기</th><th>수요기관 · 건명</th><th>품목</th><th class="num">금액</th><th>단계</th><th>접수일</th></tr></thead>
+          <thead><tr><th>납기</th><th>수요기관 · 건명</th><th>품목</th><th class="num">금액</th><th>단계</th><th>요구일</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="empty" id="empty" hidden></div>
       </div>
     </section>
+
+    <section class="card" data-for="opps" hidden>
+      <h2>영업 기회 <span class="sub">관심 키워드에 걸린 입찰공고 · 사전규격 · 발주계획</span></h2>
+      <div class="toolbar">
+        <div class="chips" id="kwChips"></div>
+        <form id="kwForm" style="display:flex; gap:6px;"><input id="kwInput" placeholder="키워드 추가 (예: 표지병)" aria-label="관심 키워드" maxlength="40" style="padding:6px 10px; border:1px solid var(--line); border-radius:8px; width:190px;"><button>추가</button></form>
+      </div>
+      <div class="toolbar seg" id="oppKinds">
+        <button data-kind="" aria-pressed="true">전체</button><button data-kind="bid" aria-pressed="false">입찰공고</button><button data-kind="prespec" aria-pressed="false">사전규격</button><button data-kind="plan" aria-pressed="false">발주계획</button>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>종류</th><th>이름 · 기관</th><th class="num">금액</th><th>기한</th><th>방식</th><th></th></tr></thead>
+          <tbody id="oppRows"></tbody>
+        </table>
+        <div class="empty" id="oppEmpty" hidden></div>
+      </div>
+    </section>
+
+    <section class="card" data-for="market" hidden>
+      <h2>시장 현황 <span class="sub" id="mktSub"></span><span class="grow"></span>
+        <select id="mktDays" aria-label="기간" style="padding:4px 8px; border:1px solid var(--line); border-radius:8px; background:var(--card); font-weight:400;"><option value="90">최근 90일</option><option value="180" selected>최근 180일</option><option value="365">최근 1년</option></select></h2>
+      <div class="note" id="mktNote"></div>
+      <div class="two">
+        <div><h3>업체별 납품요구 금액</h3><table><tbody id="mktSuppliers"></tbody></table></div>
+        <div><h3>수요기관별 금액</h3><table><tbody id="mktBuyers"></tbody></table></div>
+      </div>
+      <h2 style="border-top:1px solid var(--line);">다른 업체의 최근 납품요구</h2>
+      <div class="tablewrap"><table><thead><tr><th>요구일</th><th>수요기관 · 건명</th><th>업체</th><th>품목</th><th class="num">금액</th></tr></thead><tbody id="mktRecent"></tbody></table></div>
+      <div class="empty" id="mktEmpty" hidden></div>
+    </section>
+    </div>
     <aside style="display:grid; gap:16px;">
       <section class="card">
         <h2>알림 <span class="badge new" id="unread" hidden></span><span class="grow"></span><button id="readAll" style="padding:3px 9px; font-size:12.5px;">모두 읽음</button></h2>
@@ -160,7 +216,7 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const won = (n) => (n == null ? "-" : Number(n).toLocaleString("ko-KR") + "원");
-const state = { meta: null, companies: [], companyId: null, filter: "open", q: "", status: "", session: Math.random().toString(36).slice(2) };
+const state = { meta: null, companies: [], companyId: null, view: "delivery", oppKind: "", filter: "open", q: "", status: "", session: Math.random().toString(36).slice(2) };
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
@@ -178,6 +234,7 @@ const company = () => state.companies.find((c) => c.id === state.companyId);
 function dday(r) {
   if (r.status === "done") return `<span class="badge ok">완료</span>`;
   if (r.status === "canceled") return `<span class="badge">취소</span>`;
+  if (r.delivery_pending === false) return `<span class="badge ok">납품함</span>`;
   if (r.days_left == null) return `<span class="badge">기한 미상</span>`;
   if (r.days_left < 0) return `<span class="badge bad">지남 D+${-r.days_left}</span>`;
   if (r.days_left === 0) return `<span class="badge bad">오늘</span>`;
@@ -216,13 +273,57 @@ async function refresh() {
   const ls = ov.last_sync;
   $("lastSync").textContent = ls ? `마지막 수집 ${new Date(ls.finished_at || ls.started_at).toLocaleString("ko-KR", { dateStyle: "short", timeStyle: "short" })}${ls.error ? " (중단됨)" : ""} · 오늘 호출 ${ov.calls_today}/${state.meta.daily_call_limit}` : (company()?.is_demo ? "" : "아직 가져온 적 없음");
   renderRows(); renderEvents(events);
+  if (state.view === "opps") await loadOpps();
+  if (state.view === "market") await loadMarket();
+}
+
+function showView(view) {
+  state.view = view;
+  document.querySelectorAll("[data-for]").forEach((el) => (el.hidden = el.dataset.for !== view));
+  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
+  if (state.companyId == null) return;
+  if (view === "opps") loadOpps().catch((e) => toast(e.message));
+  if (view === "market") loadMarket().catch((e) => toast(e.message));
+}
+function dueBadge(o) {
+  if (!o.due_date) return "";
+  if (o.kind === "plan") return `<span class="badge">${esc(o.due_date.slice(0, 7))} 예정</span>`;
+  const label = esc(o.due_label);
+  if (o.days_left < 0) return `<span class="badge">${label} 지남</span>`;
+  if (o.days_left <= 3) return `<span class="badge bad">${label} ${o.days_left === 0 ? "오늘" : "D-" + o.days_left}</span>`;
+  return `<span class="badge warn">${label} D-${o.days_left}</span>`;
+}
+async function loadOpps() {
+  const [kws, opps] = await Promise.all([api(`${base()}/keywords`), api(`${base()}/opportunities${state.oppKind ? "?kind=" + state.oppKind : ""}`)]);
+  $("kwChips").innerHTML = kws.length ? kws.map((k) => `<span class="chip">${esc(k.keyword)}<button data-kw="${k.id}" aria-label="${esc(k.keyword)} 삭제" title="삭제">×</button></span>`).join("") : `<span class="sub">아직 키워드가 없습니다. 품목 이름을 넣어 보세요.</span>`;
+  $("oppRows").innerHTML = opps.map((o) => `<tr class="static"${o.closed ? ' style="opacity:.55"' : ""}>
+    <td><span class="badge new">${esc(o.kind_label)}</span><div class="sub">${esc(o.posted_date || "")}</div></td>
+    <td><div class="title">${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)}</a>` : esc(o.title)}</div><div class="org">${esc(o.org)}${o.contact ? " · " + esc(o.contact) : ""}</div></td>
+    <td class="num">${o.amount == null ? "-" : won(o.amount)}</td>
+    <td>${dueBadge(o)}<div class="sub">${esc(o.kind === "plan" ? "" : o.due_date || "")}</div></td>
+    <td class="sub">${esc(o.method)}</td>
+    <td><button data-opp="${o.id}" style="padding:3px 9px; font-size:12.5px;">숨기기</button></td></tr>`).join("");
+  $("oppEmpty").hidden = opps.length > 0;
+  $("oppEmpty").textContent = kws.length ? "아직 걸린 건이 없습니다. 새 공고가 나오면 여기와 알림에 뜹니다." : "관심 키워드를 넣으면 새 입찰공고·사전규격·발주계획을 찾아 알려 드립니다.";
+}
+function rankRows(list, total) {
+  const max = Math.max(1, ...list.map((x) => x.amount));
+  return list.map((x, i) => `<tr class="static"><td style="width:28px" class="sub">${i + 1}</td><td><div class="title">${esc(x.name)}${x.ours ? ' <span class="badge new">우리</span>' : ""}</div><div class="bar${x.ours ? " ours" : ""}" style="width:${Math.max(2, Math.round((x.amount / max) * 100))}%"></div></td><td class="num">${won(x.amount)}<div class="sub">${x.count}건${total ? " · " + Math.round((x.amount / total) * 100) + "%" : ""}</div></td></tr>`).join("");
+}
+async function loadMarket() {
+  const m = await api(`${base()}/market?days=${$("mktDays").value}`);
+  $("mktSub").textContent = `${m.since} 이후 · ${m.count}건 · ${won(m.total_amount)}`;
+  $("mktNote").textContent = m.products.length ? `우리 품목(${m.products.join(", ")})과 관심 키워드에 걸린 종합쇼핑몰 납품요구를 모은 것입니다. 이 서비스가 자료를 가져온 기간만 담겨 있어 전체 시장과는 다를 수 있습니다.` : "우리 납품요구가 한 건이라도 들어오면, 같은 품목을 납품한 다른 업체 내역이 여기에 쌓입니다.";
+  $("mktSuppliers").innerHTML = rankRows(m.suppliers, m.total_amount); $("mktBuyers").innerHTML = rankRows(m.buyers, m.total_amount);
+  $("mktRecent").innerHTML = m.recent.map((r) => `<tr class="static"><td class="sub">${esc(r.rcpt_date || "")}</td><td><div class="title">${esc(r.name || "(건명 없음)")}</div><div class="org">${esc(r.dminstt_nm)}</div></td><td>${esc(r.corp_nm)}</td><td>${esc(r.product)}</td><td class="num">${won(r.amt)}</td></tr>`).join("");
+  $("mktEmpty").hidden = m.count > 0; $("mktEmpty").textContent = "아직 모인 자료가 없습니다.";
 }
 
 const FILTERS = {
   open: ["진행 중인 납품요구", (r) => !["done", "canceled"].includes(r.status)],
-  new: ["새로 들어온 건", (r) => r.status === "new"],
-  soon: ["7일 안에 납기인 건", (r) => !["done", "canceled"].includes(r.status) && r.days_left != null && r.days_left >= 0 && r.days_left <= 7],
-  overdue: ["납기가 지난 건", (r) => !["done", "canceled"].includes(r.status) && r.days_left != null && r.days_left < 0],
+  new: ["접수 대기 (나라장터에서 접수가 필요한 건)", (r) => r.status === "new"],
+  soon: ["7일 안에 납기인 건", (r) => r.delivery_pending && r.days_left != null && r.days_left >= 0 && r.days_left <= 7],
+  overdue: ["납기가 지났는데 아직 납품 전인 건", (r) => r.delivery_pending && r.days_left != null && r.days_left < 0],
   all: ["전체 납품요구", () => true],
 };
 function renderRows() {
@@ -237,7 +338,7 @@ function renderRows() {
     <td><div class="title">${esc(r.name || "(건명 없음)")}</div><div class="org">${esc(r.dminstt_nm)} · ${esc(r.dlvr_req_no)}${r.chg_ord !== "00" ? ` · ${esc(r.chg_ord)}차 변경` : ""}</div></td>
     <td>${esc(r.dtil_prdct_nm || r.prdct_nm)}</td>
     <td class="num">${won(r.amt)}</td>
-    <td>${statusSelect(r)}</td>
+    <td>${statusSelect(r)}${r.next_short ? `<div class="sub next">다음: ${esc(r.next_short)}</div>` : ""}</td>
     <td class="sub">${esc(r.first_rcpt_date || r.rcpt_date || "")}</td></tr>`).join("");
   $("empty").hidden = rows.length > 0;
   $("empty").textContent = (state.all || []).length ? "조건에 맞는 건이 없습니다." : "아직 가져온 납품요구가 없습니다.";
@@ -261,12 +362,13 @@ async function openDetail(no) {
       <dt>납품요구번호</dt><dd>${esc(d.dlvr_req_no)} <span class="sub">(${esc(d.chg_ord)}차)</span></dd>
       <dt>금액</dt><dd>${won(d.amt)}</dd>
       <dt>계약</dt><dd>${esc(d.cntrct_type)} ${esc(d.cntrct_no)}</dd>
-      <dt>접수일</dt><dd>${esc(d.first_rcpt_date || d.rcpt_date || "")}</dd>
+      <dt>납품요구일</dt><dd>${esc(d.first_rcpt_date || d.rcpt_date || "")}</dd>
       <dt>검사기관</dt><dd>${esc(d.insp_inst || "-")}</dd>
-      <dt>단계</dt><dd>${statusSelect(d)} <span class="sub">회사 안에서만 쓰는 기록입니다. 나라장터의 접수·검수는 따로 해야 합니다.</span></dd>
+      <dt>단계</dt><dd>${statusSelect(d)} <span class="sub">여기 단계는 회사 안의 기록입니다. 실제 접수·검사검수 신청·영수증·대금 청구는 나라장터에서 합니다.</span></dd>
+      ${d.next_action ? `<dt>지금 할 일</dt><dd><strong>${esc(d.next_action)}</strong></dd>` : ""}
     </dl>
     <h4>품목</h4>${items ? `<div class="tablewrap"><table><thead><tr><th>규격</th><th class="num">수량</th><th class="num">단가</th><th class="num">금액</th><th>납품기한</th></tr></thead><tbody>${items}</tbody></table></div>` : `<div class="sub">품목 내역이 아직 없습니다.</div>`}
-    ${d.versions.length > 1 ? `<h4>변경 이력</h4><div class="tablewrap"><table><thead><tr><th>차수</th><th>접수일</th><th class="num">수량</th><th class="num">금액</th><th>납품기한</th></tr></thead><tbody>${versions}</tbody></table></div>` : ""}
+    ${d.versions.length > 1 ? `<h4>변경 이력</h4><div class="tablewrap"><table><thead><tr><th>차수</th><th>요구일</th><th class="num">수량</th><th class="num">금액</th><th>납품기한</th></tr></thead><tbody>${versions}</tbody></table></div>` : ""}
     <h4>메모</h4><textarea id="memo" aria-label="메모">${esc(d.memo)}</textarea>
     <div class="row" style="margin-top:6px"><button id="saveMemo" class="primary">메모 저장</button></div>
     ${log ? `<h4>단계 기록</h4><div class="tablewrap"><table><thead><tr><th>때</th><th>변경</th><th>누가</th><th>비고</th></tr></thead><tbody>${log}</tbody></table></div>` : ""}`;
@@ -296,6 +398,16 @@ $("syncBtn").onclick = async () => {
   try { const r = await api(`${base()}/sync`, { method: "POST" }); toast(r.summary); } catch (e) { toast(e.message); }
   b.textContent = "지금 가져오기"; await refresh();
 };
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
+$("mktDays").onchange = () => loadMarket().catch((e) => toast(e.message));
+$("oppKinds").onclick = (e) => { const b = e.target.closest("button[data-kind]"); if (!b) return; state.oppKind = b.dataset.kind; document.querySelectorAll("#oppKinds button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); loadOpps().catch((err) => toast(err.message)); };
+$("kwForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api(`${base()}/keywords`, { method: "POST", body: { keyword: $("kwInput").value } }); $("kwInput").value = ""; await loadOpps(); toast("키워드를 추가했습니다. 다음에 가져올 때부터 찾습니다."); }
+  catch (err) { toast(err.message); }
+};
+$("kwChips").onclick = async (e) => { const b = e.target.closest("button[data-kw]"); if (!b) return; try { await api(`${base()}/keywords/${b.dataset.kw}`, { method: "DELETE" }); await loadOpps(); } catch (err) { toast(err.message); } };
+$("oppRows").onclick = async (e) => { const b = e.target.closest("button[data-opp]"); if (!b) return; try { await api(`${base()}/opportunities/${b.dataset.opp}/dismiss`, { method: "POST" }); await loadOpps(); } catch (err) { toast(err.message); } };
 $("addCompany").onclick = () => $("companyDlg").showModal();
 $("cClose").onclick = () => $("companyDlg").close();
 $("companyForm").onsubmit = async (e) => {
@@ -318,7 +430,7 @@ async function sendChat(text) {
   $("chatSend").disabled = false; $("chatInput").focus();
 }
 $("chatForm").onsubmit = (e) => { e.preventDefault(); sendChat($("chatInput").value); };
-["이번 주 납기 뭐 있어?", "납기 지난 건 알려줘", "새로 들어온 건 정리해줘"].forEach((h) => { const b = document.createElement("button"); b.type = "button"; b.textContent = h; b.onclick = () => sendChat(h); $("hints").appendChild(b); });
+["이번 주 납기 뭐 있어?", "접수 안 한 건 있어?", "새 입찰공고 있어?", "요즘 어디가 많이 사?"].forEach((h) => { const b = document.createElement("button"); b.type = "button"; b.textContent = h; b.onclick = () => sendChat(h); $("hints").appendChild(b); });
 
 (async () => {
   try {

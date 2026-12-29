@@ -9,7 +9,11 @@ from . import db
 def _with_dday(row, today: date) -> dict:
     d = db.row_dict(row)
     d["status_label"] = db.STATUS_LABEL.get(d["status"], d["status"])
+    d["next_action"] = db.NEXT_ACTION.get(d["status"], "")
+    d["next_short"] = db.NEXT_SHORT.get(d["status"], "")
     d["days_left"] = (date.fromisoformat(d["deadline"]) - today).days if d.get("deadline") else None
+    # 납품기한이 급한지는 아직 납품 전일 때만 따진다.
+    d["delivery_pending"] = d["status"] in db.BEFORE_DELIVERY
     return d
 
 
@@ -24,8 +28,8 @@ def overview(conn, company_id: int, today: date | None = None) -> dict:
         "open_count": len(rows),
         "open_amount": sum(r["amt"] or 0 for r in rows),
         "new_count": sum(1 for r in rows if r["status"] == "new"),
-        "due_soon_count": sum(1 for r in rows if r["days_left"] is not None and 0 <= r["days_left"] <= 7),
-        "overdue_count": sum(1 for r in rows if r["days_left"] is not None and r["days_left"] < 0),
+        "due_soon_count": sum(1 for r in rows if r["delivery_pending"] and r["days_left"] is not None and 0 <= r["days_left"] <= 7),
+        "overdue_count": sum(1 for r in rows if r["delivery_pending"] and r["days_left"] is not None and r["days_left"] < 0),
         "by_status": {code: sum(1 for r in rows if r["status"] == code) for code, _ in db.STATUSES if code not in db.CLOSED},
         "unread_events": len(db.list_events(conn, company_id, unread_only=True, limit=1000)),
         "last_sync": dict(last) if last else None,

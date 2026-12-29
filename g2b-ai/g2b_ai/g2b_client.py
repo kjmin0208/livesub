@@ -19,6 +19,10 @@ from typing import Callable, Iterator
 
 BASE_URL = "https://apis.data.go.kr/1230000"
 SHOP = "at/ShoppingMallPrdctInfoService"
+# 아래 셋은 공공데이터포털에서 각각 따로 활용신청을 해야 같은 인증키로 열린다.
+BID = "ad/BidPublicInfoService02"  # 입찰공고정보
+PRESPEC = "ao/HrcspSsstndrdInfoService"  # 사전규격정보
+PLAN = "ao/OrderPlanSttusService"  # 발주계획현황
 
 # (url, params) -> (HTTP 상태코드, 본문). 테스트에서 바꿔 끼운다.
 Fetch = Callable[[str, dict], tuple[int, str]]
@@ -220,3 +224,24 @@ class G2BClient:
     def delivery_request_items(self, dlvr_req_no: str) -> list[dict]:
         """납품요구번호 하나의 품목별 내역(모든 차수)."""
         return list(self._pages(SHOP, "getDlvrReqDtlInfoList", {"inqryDiv": 2, "dlvrReqNo": dlvr_req_no}))
+
+    # ---- 영업 기회(물품) ---------------------------------------------------
+    # 날짜는 'YYYYMMDDHHMM'. 키워드가 부분 일치로 걸리는지는 실제 키로 확인이 필요하다.
+    @staticmethod
+    def _range(start: date, end: date) -> dict:
+        return {"inqryBgnDt": start.strftime("%Y%m%d") + "0000", "inqryEndDt": end.strftime("%Y%m%d") + "2359"}
+
+    def bid_notices(self, keyword: str, start: date, end: date) -> Iterator[dict]:
+        """공고명에 키워드가 들어간 물품 입찰공고(등록일시 기준)."""
+        params = {"inqryDiv": 1, **self._range(start, end), "bidNtceNm": keyword}
+        return self._pages(BID, "getBidPblancListInfoThngPPSSrch02", params)
+
+    def pre_specs(self, keyword: str, start: date, end: date) -> Iterator[dict]:
+        """품명에 키워드가 들어간 물품 사전규격(접수일시 기준)."""
+        params = {"inqryDiv": 1, **self._range(start, end), "prdctClsfcNoNm": keyword}
+        return self._pages(PRESPEC, "getPublicPrcureThngInfoThngPPSSrch", params)
+
+    def order_plans(self, keyword: str, start: date, end: date, ym_from: str, ym_to: str) -> Iterator[dict]:
+        """사업명에 키워드가 들어간 물품 발주계획(게시일시 기준, 발주 예정월 범위 필수)."""
+        params = {**self._range(start, end), "orderBgnYm": ym_from, "orderEndYm": ym_to, "bizNm": keyword}
+        return self._pages(PLAN, "getOrderPlanSttusListThngPPSSrch", params)

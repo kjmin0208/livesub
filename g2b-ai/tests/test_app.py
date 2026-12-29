@@ -63,7 +63,7 @@ def test_api_flow(env):
         assert web.get("/api/meta").json()["has_service_key"] is True
 
         ov = web.get(f"/api/companies/{demo_id}/overview").json()
-        assert (ov["open_count"], ov["new_count"], ov["due_soon_count"], ov["overdue_count"]) == (7, 2, 2, 3)
+        assert (ov["open_count"], ov["new_count"], ov["due_soon_count"], ov["overdue_count"]) == (7, 2, 2, 1)
         rows = web.get(f"/api/companies/{demo_id}/requests", params={"open_only": True}).json()
         assert len(rows) == 7 and rows[0]["days_left"] < 0  # 납기가 급한 것부터
         no = rows[0]["dlvr_req_no"]
@@ -72,6 +72,20 @@ def test_api_flow(env):
         assert web.post(f"/api/companies/{demo_id}/requests/없음/memo", json={"memo": "a"}).status_code == 404
         assert web.post(f"/api/companies/{demo_id}/sync").status_code == 400  # 예시 회사는 수집 불가
         assert web.get("/api/companies/999/overview").status_code == 404
+
+        # 영업 기회와 시장 현황(예시 자료)
+        base = f"/api/companies/{demo_id}"
+        assert [k["keyword"] for k in web.get(f"{base}/keywords").json()] == ["표지병", "고보조명"]
+        kid = web.post(f"{base}/keywords", json={"keyword": "차선분리대"}).json()["id"]
+        assert web.post(f"{base}/keywords", json={"keyword": "가"}).status_code == 422
+        assert web.delete(f"{base}/keywords/{kid}").json() == {"ok": True} and web.delete(f"{base}/keywords/{kid}").status_code == 404
+        opps = web.get(f"{base}/opportunities").json()
+        assert len(opps) == 5 and {o["kind"] for o in opps} == {"bid", "prespec", "plan"}
+        assert len(web.get(f"{base}/opportunities", params={"kind": "plan"}).json()) == 2
+        assert web.post(f"{base}/opportunities/{opps[0]['id']}/dismiss").json() == {"ok": True}
+        assert len(web.get(f"{base}/opportunities").json()) == 4
+        mkt = web.get(f"{base}/market", params={"days": 90}).json()
+        assert mkt["suppliers"][0]["name"] and any(s["ours"] for s in mkt["suppliers"]) and len(mkt["recent"]) == 7
 
         assert web.post("/api/companies", json={"name": "가", "webhook_url": "file:///etc/passwd"}).status_code == 422
         real = web.post("/api/companies", json={"name": "브랜트옥스폰", "bizno": "264-81-37717"}).json()
@@ -100,7 +114,7 @@ def test_assistant_runs_tools_and_keeps_history(env):
 
     first, second, third = fake.requests[:3]
     assert first["model"] == "claude-opus-5-6" and first["output_config"] == {"effort": "medium"} and first["fallbacks"] == "default"
-    assert "예시상사" in first["system"] and len(first["tools"]) == 6
+    assert "예시상사" in first["system"] and len(first["tools"]) == 9
     found = json.loads(second["messages"][-1]["content"][0]["content"])
     assert found["count"] == 1 and found["requests"][0]["dlvr_req_no"] == "예시-0001"
     results = third["messages"][-1]["content"]  # 도구 결과 두 개가 한 메시지에

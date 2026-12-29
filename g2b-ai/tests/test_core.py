@@ -160,8 +160,10 @@ def test_first_sync_keeps_only_our_company(conn):
     assert len(db.list_items(conn, cid, NO)) == 2  # 가장 높은 차수(02)의 품목
     assert len(db.list_items(conn, cid, NO, "00")) == 4
     assert db.get_company(conn, cid)["last_synced_date"] == "2025-06-30"
-    # 처음 채울 때 생긴 '새 납품요구'는 밖으로 보내지 않는다.
-    assert [e["kind"] for e in db.list_events(conn, cid)] == ["new_request"] and db.pending_events(conn, cid) == []
+    # 처음 채울 때 생긴 알림(새 납품요구, 접수 안 함)은 밖으로 보내지 않고, 단계를 맞춰 달라는 안내만 화면에 남긴다.
+    events = db.list_events(conn, cid)
+    assert sorted(e["kind"] for e in events) == ["info", "new_request", "todo"] and db.pending_events(conn, cid) == []
+    assert [e["kind"] for e in events if not e["read_at"]] == ["info"]
     assert db.calls_today(conn) == res.calls > 0
 
 

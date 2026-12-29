@@ -9,21 +9,30 @@ import json
 from collections import OrderedDict
 from typing import Any
 
-from . import db, service
+from . import db, market, service
 
 SYSTEM = """당신은 조달청 나라장터에 납품하는 중소기업 담당자를 돕는 업무 비서입니다. \
 이 회사는 나라장터 종합쇼핑몰에서 수요기관(관공서)의 납품요구를 받아 물품을 납품합니다. \
 담당자는 조달 용어나 컴퓨터에 익숙하지 않을 수 있으니, 짧고 쉬운 한국어로 답하세요.
 
-이 서비스가 가진 자료는 두 가지입니다. 하나는 조달청 공개 자료에서 가져온 납품요구 \
-내역(수요기관, 건명, 품목, 수량, 금액, 납품기한, 변경 차수)이고, 접수 다음 날부터 들어옵니다. \
+이 서비스가 가진 자료는 크게 두 가지입니다. 하나는 조달청 공개 자료에서 가져온 납품요구 \
+내역(수요기관, 건명, 품목, 수량, 금액, 납품기한, 변경 차수)이고, 납품요구가 난 다음 날부터 들어옵니다. \
 다른 하나는 담당자가 이 서비스 안에서 직접 적는 진행 단계와 메모입니다.
 
-진행 단계는 신규(new) → 접수(accepted) → 납품 준비(preparing) → 납품 완료(delivered) → \
-검사·검수 요청(inspection) → 대금 청구(billed) → 완료(done) 순이고, 취소(canceled)가 따로 있습니다. \
-이 단계는 회사 내부 기록입니다. 단계를 바꿔도 나라장터에서 실제 접수나 검사·검수 요청, 대금 청구가 \
-이뤄지는 것은 아닙니다. 그런 처리는 아직 담당자가 나라장터에서 직접 해야 하므로, 사용자가 \
-"접수해 줘"처럼 말하면 내부 단계를 바꾼 뒤 나라장터에서의 실제 처리는 따로 필요하다고 한 줄로 알려 주세요.
+납품요구 한 건은 이 순서로 진행됩니다: 접수 대기(new) → 접수 완료(accepted) → 납품 완료(delivered) → \
+검사검수 신청(inspection) → 물품납품영수증(receipt) → 대금 청구(billed) → 완료(done). 취소(canceled)가 따로 있습니다. \
+납품요구서가 오면 업체가 나라장터에서 접수를 해야 하고, 접수를 해야 납품 뒤에 검사검수 신청과 \
+물품납품영수증 처리를 할 수 있습니다. 그래서 접수 대기인 건이 있으면 먼저 챙겨 주세요. \
+도구 결과의 next_action 이 그 건에서 지금 할 일입니다.
+
+이 단계는 회사 안의 기록입니다. 단계를 바꿔도 나라장터에서 실제 접수, 검사검수 신청, 물품납품영수증, \
+대금 청구가 이뤄지지는 않습니다. 그 처리는 담당자가 나라장터에 로그인해서 직접 해야 합니다. \
+사용자가 "접수해 줘"처럼 말하면, 이미 나라장터에서 했다는 뜻인지 분명하지 않을 때는 기록만 바꾼다는 점을 \
+한 줄로 알리고 단계를 바꾸세요. 나라장터에서 한 일을 대신 해 줄 수 있다고 말하지 마세요.
+
+납품 관리 말고도 두 가지를 볼 수 있습니다. 관심 키워드에 걸린 새 입찰공고·사전규격·발주계획(영업 기회)과, \
+같은 품목을 어느 업체가 어느 기관에 얼마나 납품했는지(시장 현황)입니다. 둘 다 조달청 공개 자료이고, \
+시장 현황은 이 서비스가 모아 둔 기간의 종합쇼핑몰 납품요구만 담고 있어 전체 시장과 다를 수 있다고 알려 주세요.
 
 사용자가 건을 기관 이름이나 건명 일부로 가리키면 먼저 찾아보세요. 한 건으로 좁혀지면 바로 처리하고, \
 여러 건이 걸리면 후보를 번호와 함께 보여 주고 어느 건인지 물어보세요. 단계 변경과 메모는 되돌릴 수 \
@@ -38,7 +47,7 @@ _STATUS_ENUM = [code for code, _ in db.STATUSES]
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_overview",
-        "description": "오늘 날짜와 현황 요약(진행 중 건수·금액, 새 건, 7일 내 납기, 납기 지난 건, 단계별 건수, 마지막 수집 결과)을 돌려준다. 날짜가 필요한 질문이면 먼저 부른다.",
+        "description": "오늘 날짜와 현황 요약(진행 중 건수·금액, 접수 대기 건, 7일 내 납기, 납기 지난 건, 단계별 건수, 마지막 수집 결과)을 돌려준다. 날짜가 필요한 질문이면 먼저 부른다.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -98,6 +107,37 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "list_opportunities",
+        "description": "관심 키워드에 걸린 영업 기회(입찰공고, 사전규격, 발주계획)를 최근 것부터 돌려준다. 등록된 키워드 목록도 함께 준다. 입찰·공고·발주 예정에 관한 질문에 쓴다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["bid", "prespec", "plan"], "description": "bid=입찰공고, prespec=사전규격, plan=발주계획. 비우면 전부"},
+                "query": {"type": "string", "description": "공고명·기관명·품명의 일부"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "add_keyword",
+        "description": "영업 기회를 찾을 관심 키워드를 하나 추가한다(예: 표지병). 사용자가 어떤 품목이나 단어의 공고를 챙겨 달라고 할 때 쓴다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"keyword": {"type": "string", "description": "두 글자 이상"}},
+            "required": ["keyword"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_market",
+        "description": "우리와 같은 품목의 종합쇼핑몰 납품요구를 모아, 업체별·수요기관별 금액 순위와 최근 건을 돌려준다(공개 자료 기준). 경쟁사, 점유율, 어느 기관이 많이 사는지 묻는 질문에 쓴다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"days": {"type": "integer", "description": "최근 며칠을 볼지. 기본 180"}},
+            "additionalProperties": False,
+        },
+    },
 ]
 
 _LIST_FIELDS = ("dlvr_req_no", "dminstt_nm", "name", "dtil_prdct_nm", "amt", "deadline", "days_left", "status", "status_label", "rcpt_date", "chg_ord")
@@ -142,6 +182,17 @@ def run_tool(conn, company_id: int, name: str, args: dict, actor: str = "비서"
         elif name == "list_alerts":
             events = db.list_events(conn, company_id, unread_only=bool(args.get("unread_only")), limit=30)
             out = [{"title": e["title"], "body": e["body"], "created_at": e["created_at"], "read": e["read_at"] is not None} for e in events]
+        elif name == "list_opportunities":
+            rows = market.list_opportunities(conn, company_id, kind=args.get("kind") or None, q=args.get("query") or None, limit=40)
+            keep = ("kind_label", "title", "org", "amount", "posted_date", "due_label", "due_date", "days_left", "closed", "method", "contact", "keyword", "url")
+            out = {"keywords": [k["keyword"] for k in market.list_keywords(conn, company_id)], "count": len(rows),
+                   "opportunities": [{k: r.get(k) for k in keep} for r in rows]}  # fmt: skip
+        elif name == "add_keyword":
+            out = {"ok": True, "keyword": market.add_keyword(conn, company_id, str(args["keyword"]))["keyword"],
+                   "note": "다음 수집 때부터 이 키워드로 입찰공고·사전규격·발주계획을 찾는다."}  # fmt: skip
+        elif name == "get_market":
+            out = market.market_overview(conn, company_id, days=int(args.get("days") or 180))
+            out["recent"] = out["recent"][:15]
         else:
             return f"없는 도구입니다: {name}", True
     except (KeyError, ValueError, TypeError) as e:

@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import db, service
+from . import db, service, market
 from .assistant import Assistant, AssistantError
 from .config import Settings, get_settings
 from .g2b_client import G2BClient
@@ -62,6 +62,10 @@ class MemoIn(BaseModel):
     memo: str = Field(max_length=5000)
 
 
+class KeywordIn(BaseModel):
+    keyword: str = Field(min_length=1, max_length=60)
+
+
 class ChatIn(BaseModel):
     session_id: str = Field(min_length=1, max_length=80)
     text: str = Field(min_length=1, max_length=4000)
@@ -90,10 +94,17 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
 
     def run_sync(company_id: int) -> dict:
         with sync_lock, open_db() as conn:
-            result = sync_company(conn, make_client(), company_id, settings)
+            client = make_client()
+            result = sync_company(conn, client, company_id, settings)
+            watch = market.sync_opportunities(conn, client, company_id, settings)
             sent = notifier.deliver(conn, company_id)
-        log.info("회사 %s 수집: %s", company_id, result.summary())
-        return {**result.__dict__, "summary": result.summary(), "notify": sent}
+        log.info("회사 %s 수집: %s / 영업 기회 %s", company_id, result.summary(), watch)
+        summary = result.summary()
+        if watch["keywords"]:
+            summary += f" 영업 기회는 새로 {watch['new']}건을 찾았습니다."
+        if watch["errors"]:
+            summary += " 일부는 가져오지 못했습니다: " + " / ".join(f"{k}: {v}" for k, v in watch["errors"].items())
+        return {**result.__dict__, "summary": summary, "watch": watch, "notify": sent}
 
     async def scheduler():
         """켜 둔 동안 정해진 간격으로 모든 회사를 수집한다."""
@@ -223,6 +234,50 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
         with sync_lock, open_db() as conn:
             result = backfill_by_contracts(conn, make_client(), company_id)
         return {**result.__dict__, "summary": result.summary()}
+
+    # ---- 영업 기회 · 시장 현황 ----------------------------------------------
+    @app.get("/api/companies/{company_id}/keywords")
+    def keywords(company_id: int):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            return market.list_keywords(conn, company_id)
+
+    @app.post("/api/companies/{company_id}/keywords")
+    def add_keyword(company_id: int, body: KeywordIn):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            try:
+                return market.add_keyword(conn, company_id, body.keyword)
+            except ValueError as e:
+                raise HTTPException(422, str(e)) from e
+
+    @app.delete("/api/companies/{company_id}/keywords/{keyword_id}")
+    def remove_keyword(company_id: int, keyword_id: int):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            if not market.remove_keyword(conn, company_id, keyword_id):
+                raise HTTPException(404, "그 키워드를 찾을 수 없습니다.")
+        return {"ok": True}
+
+    @app.get("/api/companies/{company_id}/opportunities")
+    def opportunities(company_id: int, kind: str | None = None, q: str | None = None):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            return market.list_opportunities(conn, company_id, kind=kind if kind in market.KINDS else None, q=q)
+
+    @app.post("/api/companies/{company_id}/opportunities/{opp_id}/dismiss")
+    def dismiss_opportunity(company_id: int, opp_id: int):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            if not market.dismiss_opportunity(conn, company_id, opp_id):
+                raise HTTPException(404, "그 건을 찾을 수 없습니다.")
+        return {"ok": True}
+
+    @app.get("/api/companies/{company_id}/market")
+    def market_view(company_id: int, days: int = 180):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            return market.market_overview(conn, company_id, days=max(7, min(days, 730)))
 
     # ---- 비서 --------------------------------------------------------------
     @app.post("/api/companies/{company_id}/chat")

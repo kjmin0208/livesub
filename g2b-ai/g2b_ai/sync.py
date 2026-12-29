@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from . import db
+from . import db, market
 from .g2b_client import CallLimitReached, G2BClient, G2BError, date_chunks
 
 
@@ -121,9 +121,11 @@ def ingest(conn, company, rows: list[dict]) -> tuple[list[str], list[str]]:
                 ),
             )  # fmt: skip
             new.append(no)
-            body = f"납품요구번호 {no} / {_won(f['amt'])} / 납품기한 {f['deadline'] or '미상'} / 접수일 {f['rcpt_date'] or '미상'}"
+            body = f"납품요구번호 {no} / {_won(f['amt'])} / 납품기한 {f['deadline'] or '미상'} / 요구일 {f['rcpt_date'] or '미상'}"
             if f["dtil_prdct_nm"]:
                 body += f" / 품목 {f['dtil_prdct_nm']}"
+            if status == "new":
+                body += " / 나라장터에서 접수가 필요합니다"
             db.add_event(conn, cid, "new_request", f"new:{no}", f"새 납품요구: {who}", body, no)
             continue
 
@@ -182,10 +184,10 @@ def store_items(conn, company_id: int, dlvr_req_no: str, rows: list[dict]) -> in
 
 
 def check_deadlines(conn, company_id: int, today: date, alert_days: tuple[int, ...]) -> int:
-    """진행 중인 건의 납품기한을 보고 임박·지남 알림을 만든다. 같은 알림은 한 번만."""
+    """아직 납품 전인 건의 납품기한을 보고 임박·지남 알림을 만든다. 같은 알림은 한 번만."""
     made = 0
     for r in db.list_requests(conn, company_id, open_only=True):
-        if not r["deadline"]:
+        if not r["deadline"] or r["status"] not in db.BEFORE_DELIVERY:
             continue
         left = (date.fromisoformat(r["deadline"]) - today).days
         who = f"{r['dminstt_nm']} · {r['name']}".strip(" ·")
@@ -204,14 +206,67 @@ def check_deadlines(conn, company_id: int, today: date, alert_days: tuple[int, .
     return made
 
 
-def _quiet_backlog(conn, company_id: int) -> None:
-    """처음 과거 자료를 채울 때 생긴 '새 납품요구' 알림은 밖으로 보내지 않는다(화면에는 남는다)."""
+def check_stale_steps(conn, company_id: int, today: date) -> int:
+    """접수·검사검수 신청·대금 청구를 며칠째 안 하고 있으면 한 번 알려 준다."""
+    made = 0
+    for r in db.list_requests(conn, company_id, open_only=True):
+        limit = db.STALE_DAYS.get(r["status"])
+        # 접수 대기는 납품요구일부터, 나머지는 그 단계로 바꾼 날부터 센다.
+        if r["status"] == "new":
+            since = r["first_rcpt_date"] or r["rcpt_date"] or (r["first_seen_at"] or "")[:10]
+        else:
+            since = (r["status_updated_at"] or "")[:10]
+        if limit is None or not since:
+            continue
+        days = (today - date.fromisoformat(since)).days
+        if days < limit:
+            continue
+        who = f"{r['dminstt_nm']} · {r['name']}".strip(" ·")
+        title = f"{days}일째 {db.STATUS_LABEL[r['status']]} 단계: {who}"
+        body = f"납품요구번호 {r['dlvr_req_no']} / 할 일: {db.NEXT_ACTION[r['status']]}"
+        if db.add_event(conn, company_id, "todo", f"stale:{r['dlvr_req_no']}:{r['status']}", title, body, r["dlvr_req_no"]):
+            made += 1
+    conn.commit()
+    return made
+
+
+BACKLOG_DAYS = 10
+
+
+def _quiet_backlog(conn, company_id: int, today: date, first_run: bool) -> None:
+    """과거 자료를 채우면서 생긴 알림은 밖으로 보내지 않는다(화면에는 읽은 것으로 남는다).
+
+    처음 가져올 때는 실제로 어디까지 처리했는지 알 수 없어 모든 건이 '접수 대기'로 들어온다.
+    그 상태로 "접수 안 하셨어요", "납기 지났어요"를 쏟아내면 안 되므로 조용히 넘기고,
+    대신 단계를 맞춰 달라는 안내를 한 번 남긴다.
+    """
     at = db.now_iso()
-    conn.execute(
-        "UPDATE events SET notified_at=?, read_at=? WHERE company_id=? AND notified_at IS NULL"
-        " AND kind IN ('new_request', 'changed_request')",
-        (at, at, company_id),
-    )
+    if first_run:
+        n = conn.execute(
+            "UPDATE events SET notified_at=?, read_at=? WHERE company_id=? AND notified_at IS NULL"
+            " AND (kind IN ('new_request', 'changed_request', 'todo') OR dedupe_key LIKE ?)",
+            (at, at, company_id, f"{company_id}:overdue:%"),
+        ).rowcount
+        if n:
+            count = conn.execute("SELECT COUNT(*) AS n FROM delivery_requests WHERE company_id=?", (company_id,)).fetchone()["n"]
+            db.add_event(
+                conn, company_id, "info", "onboarding",
+                f"처음 가져온 납품요구 {count}건의 단계를 맞춰 주세요",
+                "공개 자료에는 접수·납품·검수가 어디까지 됐는지가 없어서, 처음 가져온 건은 모두 '접수 대기'로 들어옵니다. "
+                "이미 처리한 건은 목록에서 단계를 실제에 맞게 바꿔 주세요. 그 뒤부터 새로 들어오는 건만 알려 드립니다.",
+            )
+            # 화면에만 띄우는 안내라 밖으로는 보내지 않는다.
+            conn.execute("UPDATE events SET notified_at=? WHERE company_id=? AND dedupe_key=?", (at, company_id, f"{company_id}:onboarding"))
+    else:
+        # 나중에 채워진 오래된 건(오늘 처음 봤는데 요구일이 한참 전)도 같은 이유로 조용히 넘긴다.
+        old = (today - timedelta(days=BACKLOG_DAYS)).isoformat()
+        conn.execute(
+            "UPDATE events SET notified_at=?, read_at=? WHERE company_id=? AND notified_at IS NULL"
+            " AND (kind IN ('new_request', 'todo') OR dedupe_key LIKE ?) AND dlvr_req_no IN ("
+            "   SELECT dlvr_req_no FROM delivery_requests WHERE company_id=? AND substr(first_seen_at, 1, 10)=?"
+            "   AND COALESCE(first_rcpt_date, rcpt_date, '9999') < ?)",
+            (at, at, company_id, f"{company_id}:overdue:%", company_id, today.isoformat(), old),
+        )
     conn.commit()
 
 
@@ -256,6 +311,10 @@ def sync_company(
     # (구간마다 반영하면 같은 건의 변경 알림이 여러 번 생긴다).
     rows: list[dict] = []
     done_until: date | None = None
+    # 같은 품목을 다른 업체가 납품한 내역도 지나가는 김에 걸러 둔다(시장 현황용, 추가 호출 없음).
+    products = market.product_names(conn, company_id)
+    keywords = [k["keyword"] for k in market.list_keywords(conn, company_id)]
+    others: list[dict] = []
     try:
         try:
             for c0, c1 in date_chunks(start, end, settings.chunk_days):
@@ -264,11 +323,15 @@ def sync_company(
                     result.fetched += 1
                     if matches_company(item, company):
                         mine.append(item)
+                        products.add(str(item.get("rprsntDtilPrdctClsfcNoNm") or ""))
+                    elif market.is_market_row(item, products, keywords):
+                        others.append(item)
                 rows += mine  # 끝까지 받은 구간만 반영한다.
                 done_until = c1
         finally:
             result.matched = len({str(r.get("dlvrReqNo")) for r in rows})  # 차수가 여러 개여도 한 건으로 센다
             result.new, result.changed = ingest(conn, company, rows)
+            market.store_market_rows(conn, company_id, others)
             if done_until is not None:
                 # 끝낸 구간까지만 기록해 두면, 중간에 멈춰도 다음에 이어서 간다.
                 db.update_company(conn, company_id, last_synced_date=min(done_until, today).isoformat())
@@ -280,9 +343,9 @@ def sync_company(
         result.error = str(e)
     finally:
         result.calls = client.calls - calls_before
-        if company["last_synced_date"] is None:
-            _quiet_backlog(conn, company_id)
         check_deadlines(conn, company_id, today, settings.deadline_alert_days)
+        check_stale_steps(conn, company_id, today)
+        _quiet_backlog(conn, company_id, today, first_run=company["last_synced_date"] is None)
         result.events = (
             conn.execute("SELECT COUNT(*) AS n FROM events WHERE company_id=?", (company_id,)).fetchone()["n"] - events_before
         )
@@ -329,7 +392,7 @@ def backfill_by_contracts(conn, client: G2BClient, company_id: int, cntrct_nos: 
     except G2BError as e:
         result.error = str(e)
     result.calls = client.calls - calls_before
-    _quiet_backlog(conn, company_id)
+    _quiet_backlog(conn, company_id, db.today_kst(), first_run=False)
     conn.execute(
         "INSERT INTO sync_runs (company_id, started_at, finished_at, range_start, calls, fetched, matched, new_count, changed_count, error)"
         " VALUES (?,?,?,?,?,?,?,?,?,?)",
