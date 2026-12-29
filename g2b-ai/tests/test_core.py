@@ -105,6 +105,16 @@ def test_parse_response_explains_key_errors():
     assert e.value.retryable
 
 
+def test_parse_response_does_not_hide_wrapped_errors():
+    # 조달청이 입력 오류 때 돌려준다고 알려진 모양(실제 키로는 아직 확인 전). 빈 목록으로 삼키면 "자료 없음"과 구별이 안 된다.
+    body = json.dumps({"nkoneps.com.response.ResponseError": {"header": {"resultCode": "08", "resultMsg": "필수값 입력 에러"}}})
+    with pytest.raises(G2BError) as e:
+        parse_response(200, body)
+    assert e.value.code == "08" and "필수값" in str(e.value)
+    with pytest.raises(G2BError):
+        parse_response(200, json.dumps({"unexpected": 1}))
+
+
 def test_no_data_code_is_empty_list():
     assert parse_response(200, json.dumps({"response": {"header": {"resultCode": "03", "resultMsg": "NODATA"}}})) == ([], 0)
 

@@ -73,6 +73,7 @@ def test_api_flow(env):
         assert web.post(f"/api/companies/{demo_id}/sync").status_code == 400  # 예시 회사는 수집 불가
         assert web.get("/api/companies/999/overview").status_code == 404
 
+        assert web.post("/api/companies", json={"name": "가", "webhook_url": "file:///etc/passwd"}).status_code == 422
         real = web.post("/api/companies", json={"name": "브랜트옥스폰", "bizno": "264-81-37717"}).json()
         assert real["bizno"] == "2648137717"
         out = web.post(f"/api/companies/{real['id']}/sync").json()

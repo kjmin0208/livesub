@@ -96,15 +96,21 @@ def parse_response(status: int, text: str) -> tuple[list[dict], int]:
                 code=name or str(h.get("returnReasonCode", "")),
                 retryable=name in RETRYABLE,
             )
-        resp = data.get("response", data)
-        header = resp.get("header", {}) if isinstance(resp, dict) else {}
+        resp = data.get("response")
+        if not isinstance(resp, dict):
+            # 조달청 오류는 {"nkoneps.com.response.ResponseError": {"header": {...}}} 처럼
+            # 바깥 이름이 다르게 오기도 한다. header 를 가진 첫 값을 응답으로 본다.
+            resp = next((v for v in data.values() if isinstance(v, dict) and "header" in v), data)
+        header = resp.get("header", {}) if isinstance(resp.get("header"), dict) else {}
+        if not header and "body" not in resp:
+            raise G2BError(f"조달청 API 응답 모양이 예상과 다릅니다 (HTTP {status})", code=str(status), retryable=status >= 500)
         code = str(header.get("resultCode", ""))
         if code and code != "00":
             # 03: 자료 없음 → 빈 목록으로 본다.
             if code == "03":
                 return [], 0
             raise G2BError(f"조달청 API 오류 {code}: {header.get('resultMsg', '')}", code=code, retryable=code in RETRYABLE)
-        body = resp.get("body", {}) if isinstance(resp, dict) else {}
+        body = resp.get("body", {})
         items = body.get("items", []) if isinstance(body, dict) else []
         if isinstance(items, dict):  # {"item": [...]} 또는 {"item": {...}}
             items = items.get("item", [])

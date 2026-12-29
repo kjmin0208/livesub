@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import db, service
 from .assistant import Assistant, AssistantError
@@ -25,6 +25,12 @@ log = logging.getLogger("g2b_ai")
 STATIC = Path(__file__).parent / "static"
 
 
+def _check_webhook(value: str | None) -> str | None:
+    if value and not value.startswith("https://"):
+        raise ValueError("웹훅 주소는 https:// 로 시작해야 합니다.")
+    return value
+
+
 class CompanyIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     bizno: str = ""
@@ -32,6 +38,8 @@ class CompanyIn(BaseModel):
     contact_email: str = ""
     contact_phone: str = ""
     webhook_url: str = ""
+
+    _webhook = field_validator("webhook_url")(_check_webhook)
 
 
 class CompanyPatch(BaseModel):
@@ -41,6 +49,8 @@ class CompanyPatch(BaseModel):
     contact_email: str | None = None
     contact_phone: str | None = None
     webhook_url: str | None = None
+
+    _webhook = field_validator("webhook_url")(_check_webhook)
 
 
 class StatusIn(BaseModel):
