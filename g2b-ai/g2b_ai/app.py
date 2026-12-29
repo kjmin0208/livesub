@@ -1,0 +1,229 @@
+"""웹 화면과 API. 지금은 로그인 없이 한 PC 안에서 쓰는 형태다(기본 주소 127.0.0.1).
+
+여러 회사에 서비스로 팔려면 로그인·권한·회사별 접근 제한을 먼저 붙여야 한다.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from . import db, service
+from .assistant import Assistant, AssistantError
+from .config import Settings, get_settings
+from .g2b_client import G2BClient
+from .notify import Notifier
+from .sync import backfill_by_contracts, sync_company
+
+log = logging.getLogger("g2b_ai")
+STATIC = Path(__file__).parent / "static"
+
+
+class CompanyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    bizno: str = ""
+    contact_name: str = ""
+    contact_email: str = ""
+    contact_phone: str = ""
+    webhook_url: str = ""
+
+
+class CompanyPatch(BaseModel):
+    name: str | None = None
+    bizno: str | None = None
+    contact_name: str | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    webhook_url: str | None = None
+
+
+class StatusIn(BaseModel):
+    status: str
+    memo: str = ""
+
+
+class MemoIn(BaseModel):
+    memo: str = Field(max_length=5000)
+
+
+class ChatIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=80)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+def create_app(settings: Settings | None = None, *, assistant: Assistant | None = None, client_factory=None) -> FastAPI:
+    settings = settings or get_settings()
+    assistant = assistant or Assistant(settings)
+    notifier = Notifier(settings)
+    sync_lock = threading.Lock()  # 호출 한도가 인증키 단위라 수집은 한 번에 하나만 돈다.
+    make_client = client_factory or (lambda: G2BClient(settings.service_key, page_size=settings.page_size))
+
+    @contextmanager
+    def open_db():
+        conn = db.connect(settings.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def company_or_404(conn, company_id: int):
+        company = db.get_company(conn, company_id)
+        if company is None:
+            raise HTTPException(404, "회사를 찾을 수 없습니다.")
+        return company
+
+    def run_sync(company_id: int) -> dict:
+        with sync_lock, open_db() as conn:
+            result = sync_company(conn, make_client(), company_id, settings)
+            sent = notifier.deliver(conn, company_id)
+        log.info("회사 %s 수집: %s", company_id, result.summary())
+        return {**result.__dict__, "summary": result.summary(), "notify": sent}
+
+    async def scheduler():
+        """켜 둔 동안 정해진 간격으로 모든 회사를 수집한다."""
+        interval = settings.sync_interval_hours * 3600
+        while True:
+            if settings.has_service_key:
+                with open_db() as conn:
+                    ids = [c["id"] for c in db.list_companies(conn) if not c["is_demo"]]
+                for cid in ids:
+                    try:
+                        await asyncio.to_thread(run_sync, cid)
+                    except Exception:
+                        log.exception("회사 %s 자동 수집 실패", cid)
+            await asyncio.sleep(interval)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task = asyncio.create_task(scheduler()) if client_factory is None else None
+        yield
+        if task:
+            task.cancel()
+
+    app = FastAPI(title="나라장터 납품 비서", lifespan=lifespan)
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/meta")
+    def meta():
+        return {
+            "statuses": [{"code": c, "label": label} for c, label in db.STATUSES],
+            "has_service_key": settings.has_service_key,
+            "assistant_installed": Assistant.installed(),
+            "today": db.today_kst().isoformat(),
+            "daily_call_limit": settings.daily_call_limit,
+        }
+
+    # ---- 회사 --------------------------------------------------------------
+    @app.get("/api/companies")
+    def companies():
+        with open_db() as conn:
+            return [dict(c) for c in db.list_companies(conn)]
+
+    @app.post("/api/companies")
+    def add_company(body: CompanyIn):
+        with open_db() as conn:
+            cid = db.add_company(conn, **body.model_dump())
+            return dict(db.get_company(conn, cid))
+
+    @app.patch("/api/companies/{company_id}")
+    def patch_company(company_id: int, body: CompanyPatch):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            db.update_company(conn, company_id, **body.model_dump(exclude_none=True))
+            return dict(db.get_company(conn, company_id))
+
+    # ---- 현황·납품요구 -------------------------------------------------------
+    @app.get("/api/companies/{company_id}/overview")
+    def overview(company_id: int):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            return service.overview(conn, company_id)
+
+    @app.get("/api/companies/{company_id}/requests")
+    def requests(company_id: int, status: str | None = None, q: str | None = None, open_only: bool = False, due_within: int | None = None):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            return service.requests(conn, company_id, status=status or None, q=q or None, open_only=open_only, due_within=due_within)
+
+    @app.get("/api/companies/{company_id}/requests/{dlvr_req_no}")
+    def request_detail(company_id: int, dlvr_req_no: str):
+        with open_db() as conn:
+            detail = service.request_detail(conn, company_id, dlvr_req_no)
+        if detail is None:
+            raise HTTPException(404, "그 번호의 납품요구가 없습니다.")
+        return detail
+
+    @app.post("/api/companies/{company_id}/requests/{dlvr_req_no}/status")
+    def set_status(company_id: int, dlvr_req_no: str, body: StatusIn):
+        if body.status not in db.STATUS_LABEL:
+            raise HTTPException(422, "알 수 없는 단계입니다.")
+        with open_db() as conn:
+            if not db.set_status(conn, company_id, dlvr_req_no, body.status, memo=body.memo, actor="화면"):
+                raise HTTPException(404, "그 번호의 납품요구가 없습니다.")
+            return service.request_detail(conn, company_id, dlvr_req_no)
+
+    @app.post("/api/companies/{company_id}/requests/{dlvr_req_no}/memo")
+    def set_memo(company_id: int, dlvr_req_no: str, body: MemoIn):
+        with open_db() as conn:
+            if not db.set_memo(conn, company_id, dlvr_req_no, body.memo):
+                raise HTTPException(404, "그 번호의 납품요구가 없습니다.")
+            return {"ok": True}
+
+    # ---- 알림 --------------------------------------------------------------
+    @app.get("/api/companies/{company_id}/events")
+    def events(company_id: int, unread_only: bool = False):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            return [dict(e) for e in db.list_events(conn, company_id, unread_only=unread_only)]
+
+    @app.post("/api/companies/{company_id}/events/read")
+    def read_events(company_id: int):
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            db.mark_events_read(conn, company_id)
+        return {"ok": True}
+
+    # ---- 수집 --------------------------------------------------------------
+    @app.post("/api/companies/{company_id}/sync")
+    def sync(company_id: int):
+        with open_db() as conn:
+            company = company_or_404(conn, company_id)
+        if company["is_demo"]:
+            raise HTTPException(400, "예시 회사는 조달청에서 가져올 자료가 없습니다.")
+        if not settings.has_service_key:
+            raise HTTPException(400, "공공데이터포털 인증키가 아직 없습니다. 설정 안내를 확인해 주세요.")
+        return run_sync(company_id)
+
+    @app.post("/api/companies/{company_id}/backfill")
+    def backfill(company_id: int):
+        """이미 알게 된 계약번호로 과거 납품요구를 한꺼번에 채운다."""
+        with open_db() as conn:
+            company = company_or_404(conn, company_id)
+        if company["is_demo"] or not settings.has_service_key:
+            raise HTTPException(400, "인증키가 있는 실제 회사에서만 쓸 수 있습니다.")
+        with sync_lock, open_db() as conn:
+            result = backfill_by_contracts(conn, make_client(), company_id)
+        return {**result.__dict__, "summary": result.summary()}
+
+    # ---- 비서 --------------------------------------------------------------
+    @app.post("/api/companies/{company_id}/chat")
+    def chat(company_id: int, body: ChatIn):
+        if not Assistant.installed():
+            raise HTTPException(400, "비서 기능에 필요한 프로그램(anthropic)이 설치되지 않았습니다.")
+        with open_db() as conn:
+            company_or_404(conn, company_id)
+            try:
+                return assistant.reply(conn, company_id, body.session_id, body.text, actor="비서")
+            except AssistantError as e:
+                raise HTTPException(400, str(e)) from None
+
+    return app

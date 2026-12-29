@@ -267,7 +267,7 @@ def sync_company(
                 rows += mine  # 끝까지 받은 구간만 반영한다.
                 done_until = c1
         finally:
-            result.matched = len(rows)
+            result.matched = len({str(r.get("dlvrReqNo")) for r in rows})  # 차수가 여러 개여도 한 건으로 센다
             result.new, result.changed = ingest(conn, company, rows)
             if done_until is not None:
                 # 끝낸 구간까지만 기록해 두면, 중간에 멈춰도 다음에 이어서 간다.
@@ -319,7 +319,7 @@ def backfill_by_contracts(conn, client: G2BClient, company_id: int, cntrct_nos: 
                 result.fetched += 1
                 if matches_company(item, company):
                     mine.append(item)
-            result.matched += len(mine)
+            result.matched += len({str(r.get("dlvrReqNo")) for r in mine})
             new, changed = ingest(conn, company, mine)
             result.new += new
             result.changed += changed

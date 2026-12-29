@@ -50,6 +50,8 @@ class Settings:
     daily_call_limit: int
     # 납기 알림을 보낼 남은 일수.
     deadline_alert_days: tuple[int, ...]
+    # 화면을 켜 둔 동안 자동으로 가져오는 간격(시간). 공개 자료는 하루 한 번 바뀐다.
+    sync_interval_hours: int
     # 알림 채널
     webhook_url: str
     smtp_host: str
@@ -57,8 +59,7 @@ class Settings:
     smtp_user: str
     smtp_password: str
     smtp_from: str
-    # 말로 시키는 비서(선택)
-    anthropic_api_key: str
+    # 말로 시키는 비서(선택). Claude 인증은 SDK 가 환경에서 찾는다.
     assistant_model: str
 
     @property
@@ -84,12 +85,12 @@ def get_settings() -> Settings:
         page_size=min(999, max(1, _int("G2B_PAGE_SIZE", 100))),
         daily_call_limit=max(1, _int("G2B_DAILY_CALL_LIMIT", 900)),
         deadline_alert_days=days or (7, 3, 1, 0),
+        sync_interval_hours=max(1, _int("G2B_SYNC_INTERVAL_HOURS", 12)),
         webhook_url=env("G2B_WEBHOOK_URL", "").strip(),
         smtp_host=env("G2B_SMTP_HOST", "").strip(),
         smtp_port=_int("G2B_SMTP_PORT", 587),
         smtp_user=env("G2B_SMTP_USER", "").strip(),
         smtp_password=env("G2B_SMTP_PASSWORD", ""),
         smtp_from=env("G2B_SMTP_FROM", "").strip(),
-        anthropic_api_key=env("ANTHROPIC_API_KEY", "").strip(),
         assistant_model=env("G2B_ASSISTANT_MODEL", "claude-opus-5-6").strip(),
     )
