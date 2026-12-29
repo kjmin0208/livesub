@@ -61,6 +61,8 @@ class Settings:
     smtp_from: str
     # 말로 시키는 비서(선택). Claude 인증은 SDK 가 환경에서 찾는다.
     assistant_model: str
+    # 영업 기회·시장 현황(입찰공고·사전규격·발주계획 찾기, 다른 업체 납품 모으기). 기본은 꺼 둔다.
+    sales_features: bool = False
 
     @property
     def has_service_key(self) -> bool:
@@ -93,4 +95,5 @@ def get_settings() -> Settings:
         smtp_password=env("G2B_SMTP_PASSWORD", ""),
         smtp_from=env("G2B_SMTP_FROM", "").strip(),
         assistant_model=env("G2B_ASSISTANT_MODEL", "claude-opus-5-6").strip(),
+        sales_features=env("G2B_SALES_FEATURES", "").strip().lower() in ("1", "true", "yes", "on"),
     )

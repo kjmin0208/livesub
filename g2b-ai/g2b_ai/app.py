@@ -108,7 +108,8 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
         with sync_lock, open_db() as conn:
             client = make_client()
             result = sync_company(conn, client, company_id, settings)
-            watch = market.sync_opportunities(conn, client, company_id, settings)
+            watch = (market.sync_opportunities(conn, client, company_id, settings) if settings.sales_features
+                     else {"keywords": 0, "found": 0, "new": 0, "calls": 0, "errors": {}, "stopped_early": False})
             sent = notifier.deliver(conn, company_id)
         log.info("회사 %s 수집: %s / 영업 기회 %s", company_id, result.summary(), watch)
         summary = result.summary()
@@ -155,6 +156,7 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
         return {
             "statuses": [{"code": c, "label": label} for c, label in db.STATUSES],
             "has_service_key": settings.has_service_key,
+            "sales_features": settings.sales_features,
             "assistant_installed": Assistant.installed(),
             "today": db.today_kst().isoformat(),
             "daily_call_limit": settings.daily_call_limit,
@@ -225,7 +227,9 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
     def events(company_id: int, unread_only: bool = False):
         with open_db() as conn:
             company_or_404(conn, company_id)
-            return [dict(e) for e in db.list_events(conn, company_id, unread_only=unread_only)]
+            rows = [dict(e) for e in db.list_events(conn, company_id, unread_only=unread_only)]
+            # 영업 기회를 꺼 두었으면 그 알림(예시 자료에 든 것 포함)은 보이지 않게 한다.
+            return rows if settings.sales_features else [e for e in rows if e["kind"] != "opportunity"]
 
     @app.post("/api/companies/{company_id}/events/read")
     def read_events(company_id: int):

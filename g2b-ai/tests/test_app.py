@@ -42,6 +42,7 @@ def turn(stop_reason, *content):
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("G2B_DB_PATH", str(tmp_path / "t.sqlite3"))
     monkeypatch.setenv("DATA_GO_KR_SERVICE_KEY", "test-key")
+    monkeypatch.setenv("G2B_SALES_FEATURES", "1")
     settings = get_settings()
     conn = db.connect(settings.db_path)
     demo_id = load_demo(conn)
@@ -159,3 +160,34 @@ def test_company_max_request_amount(env):
         assert client.patch(f"/api/companies/{cid}", json={"max_request_amount": -1}).status_code == 422
         ov = client.get(f"/api/companies/{cid}/overview").json()
         assert ov["max_amount_level"] is None and ov["before_receipt_amount"] == 0
+
+
+def test_sales_features_off_by_default(env, monkeypatch):
+    """영업 기회·시장 현황은 켜지 않으면 화면, 수집, 비서 도구에서 모두 빠진다."""
+    monkeypatch.delenv("G2B_SALES_FEATURES")
+    settings = get_settings()
+    assert settings.sales_features is False
+    calls = []
+
+    def fetch(url, params):
+        calls.append(url)
+        return fake_g2b(url, params)
+
+    app = create_app(settings, client_factory=lambda: G2BClient("k", fetch=fetch, min_interval=0, sleep=lambda s: None))
+    with TestClient(app) as web:
+        assert web.get("/api/meta").json()["sales_features"] is False
+        demo_events = web.get(f"/api/companies/{env[2]}/events").json()
+        assert demo_events and all(e["kind"] != "opportunity" for e in demo_events)
+        cid = web.post("/api/companies", json={"name": "우리 회사", "bizno": "1234567890"}).json()["id"]
+        web.post(f"/api/companies/{cid}/keywords", json={"keyword": "표지병"})
+        out = web.post(f"/api/companies/{cid}/sync").json()
+        assert out["watch"]["calls"] == 0
+        assert calls and all("ShoppingMallPrdctInfoService" in u for u in calls)
+        assert web.get(f"/api/companies/{cid}/market").json()["count"] == 0
+
+    fake = FakeClaude(turn("end_turn", block("text", text="네.")))
+    conn = db.connect(settings.db_path)
+    Assistant(settings, client=fake).reply(conn, cid, "s", "안녕")
+    names = [t["name"] for t in fake.requests[0]["tools"]]
+    assert len(names) == 6 and "get_market" not in names
+    assert "영업 기회" not in fake.requests[0]["system"].split("<업무_안내>")[0]

@@ -19,7 +19,7 @@ from .notify import Notifier
 from .sync import sync_company
 
 
-def check(client: G2BClient) -> int:
+def check(client: G2BClient, sales: bool = True) -> int:
     """쓰는 조회 네 가지를 한 번씩 불러 본다. 오픈API 마다 활용신청이 따로라서 하나씩 확인한다."""
     day = db.today_kst() - timedelta(days=2)
     ym = day.strftime("%Y%m")
@@ -34,6 +34,8 @@ def check(client: G2BClient) -> int:
         ("발주계획 (발주계획현황서비스) — 영업 기회용", PLAN, "getOrderPlanSttusListThngPPSSrch", {**rng, "orderBgnYm": ym, "orderEndYm": ym},
          lambda r: f"{r.get('orderInsttNm')} / {r.get('bizNm')}"),
     ]  # fmt: skip
+    if not sales:
+        probes = probes[:1]  # 영업 기회를 꺼 두었으면 납품요구 조회만 확인한다
     client.max_retries = 1  # 연결이 한 번 끊기는 정도는 다시 해 본다
     worst = 0
     for i, (label, service, op, params, show) in enumerate(probes):
@@ -93,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     client = G2BClient(settings.service_key, page_size=settings.page_size)
     if args.cmd == "check":
-        return check(client)
+        return check(client, settings.sales_features)
     if args.cmd == "sync":
         notifier = Notifier(settings)
         companies = [c for c in db.list_companies(conn) if not c["is_demo"] and (args.company is None or c["id"] == args.company)]
@@ -103,7 +105,8 @@ def main(argv: list[str] | None = None) -> int:
         failed = False
         for c in companies:
             result = sync_company(conn, client, c["id"], settings, start=args.start, end=args.end)
-            watch = market.sync_opportunities(conn, client, c["id"], settings)
+            watch = (market.sync_opportunities(conn, client, c["id"], settings) if settings.sales_features
+                     else {"keywords": 0, "found": 0, "new": 0, "errors": {}})
             sent = notifier.deliver(conn, c["id"])
             print(f"[{c['name']}] {result.summary()} / 알림 발송 {sent['sent']}건")
             if watch["keywords"]:

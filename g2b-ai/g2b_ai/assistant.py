@@ -34,10 +34,6 @@ SYSTEM = """당신은 조달청 나라장터에 납품하는 중소기업 담당
 사용자가 "접수해 줘"처럼 말하면, 이미 나라장터에서 했다는 뜻인지 분명하지 않을 때는 기록만 바꾼다는 점을 \
 한 줄로 알리고 단계를 바꾸세요. 나라장터에서 한 일을 대신 해 줄 수 있다고 말하지 마세요.
 
-납품 관리 말고도 두 가지를 볼 수 있습니다. 관심 키워드에 걸린 새 입찰공고·사전규격·발주계획(영업 기회)과, \
-같은 품목을 어느 업체가 어느 기관에 얼마나 납품했는지(시장 현황)입니다. 둘 다 조달청 공개 자료이고, \
-시장 현황은 이 서비스가 모아 둔 기간의 종합쇼핑몰 납품요구만 담고 있어 전체 시장과 다를 수 있다고 알려 주세요.
-
 사용자가 건을 기관 이름이나 건명 일부로 가리키면 먼저 찾아보세요. 한 건으로 좁혀지면 바로 처리하고, \
 여러 건이 걸리면 후보를 번호와 함께 보여 주고 어느 건인지 물어보세요. 단계 변경과 메모는 되돌릴 수 \
 있는 내부 기록이라 한 건으로 분명하면 다시 묻지 않고 처리합니다.
@@ -45,6 +41,12 @@ SYSTEM = """당신은 조달청 나라장터에 납품하는 중소기업 담당
 자료에 없는 것은 짐작하지 말고 없다고 말하세요. 금액은 원 단위로 쉼표를 넣어 쓰고, \
 납품기한은 날짜와 함께 남은 일수(예: D-3, 지남 D+2)를 붙이세요. 답은 평문으로 쓰고, \
 여러 건을 나열할 때만 줄을 나눠 간단한 목록으로 쓰세요."""
+
+SALES_NOTE = """납품 관리 말고도 두 가지를 볼 수 있습니다. 관심 키워드에 걸린 새 입찰공고·사전규격·발주계획(영업 기회)과, \
+같은 품목을 어느 업체가 어느 기관에 얼마나 납품했는지(시장 현황)입니다. 둘 다 조달청 공개 자료이고, \
+시장 현황은 이 서비스가 모아 둔 기간의 종합쇼핑몰 납품요구만 담고 있어 전체 시장과 다를 수 있다고 알려 주세요."""
+
+SALES_TOOLS = ("list_opportunities", "add_keyword", "get_market")
 
 GUIDE_NOTE = """조달 절차나 제도를 물으면 아래 업무 안내를 바탕으로 답하세요. 안내에서 [2차]로 표시된 내용이나 숫자를 말할 때는 \
 원문 확인이 필요하다고 한마디 덧붙이고, 안내에 없는 제도·기한·요율은 짐작하지 말고 모른다고 하세요. \
@@ -250,7 +252,8 @@ class Assistant:
         # 실패하면 대화 기록을 건드리지 않도록 사본에서 작업한다.
         messages = [*history, {"role": "user", "content": text}]
         actions: list[dict] = []
-        system = f"{SYSTEM}\n\n{GUIDE_NOTE}\n\n<업무_안내>\n{GUIDE}\n</업무_안내>\n\n지금 돕는 회사: {company['name']}"
+        sales = getattr(self.settings, "sales_features", False)
+        system = f"{SYSTEM}\n\n{SALES_NOTE + chr(10) + chr(10) if sales else ''}{GUIDE_NOTE}\n\n<업무_안내>\n{GUIDE}\n</업무_안내>\n\n지금 돕는 회사: {company['name']}"
 
         for _ in range(self.MAX_STEPS):
             response = self._create(system, messages)
@@ -289,7 +292,7 @@ class Assistant:
                 model=self.settings.assistant_model,
                 max_tokens=16000,
                 system=system,
-                tools=TOOLS,
+                tools=TOOLS if getattr(self.settings, "sales_features", False) else [t for t in TOOLS if t["name"] not in SALES_TOOLS],
                 messages=messages,
                 thinking={"type": "adaptive"},
                 output_config={"effort": "medium"},

@@ -338,6 +338,7 @@ def sync_company(
     products = market.product_names(conn, company_id)
     keywords = [k["keyword"] for k in market.list_keywords(conn, company_id)]
     others: list[dict] = []
+    sales_on = getattr(settings, "sales_features", False)  # 꺼져 있으면 다른 업체 납품은 모으지 않는다
     try:
         try:
             for c0, c1 in date_chunks(start, end, settings.chunk_days):
@@ -347,7 +348,7 @@ def sync_company(
                     if matches_company(item, company):
                         mine.append(item)
                         products.add(str(item.get("rprsntDtilPrdctClsfcNoNm") or ""))
-                    elif market.is_market_row(item, products, keywords):
+                    elif sales_on and market.is_market_row(item, products, keywords):
                         others.append(item)
                 rows += mine  # 끝까지 받은 구간만 반영한다.
                 done_until = c1

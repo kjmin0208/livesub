@@ -34,7 +34,7 @@ def settings(**over):
     base = dict(
         chunk_days=7, backfill_days=30, overlap_days=3, page_size=100, daily_call_limit=900,
         deadline_alert_days=(7, 3, 1, 0), webhook_url="", smtp_host="", smtp_port=587, smtp_user="",
-        smtp_password="", smtp_from="",
+        smtp_password="", smtp_from="", sales_features=True,
     )  # fmt: skip
     base.update(over)
     return SimpleNamespace(**base)
