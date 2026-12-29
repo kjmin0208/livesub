@@ -231,6 +231,28 @@ def check_stale_steps(conn, company_id: int, today: date) -> int:
     return made
 
 
+def check_max_amount(conn, company_id: int, today: date) -> int:
+    """영수증 처리 전 합계가 1회 최대 납품요구금액에 가까워지거나 넘으면 달마다 한 번 알려 준다."""
+    from . import service
+
+    st = service.max_amount_status(conn, company_id, today)
+    if st["max_amount_level"] not in ("warn", "over"):
+        return 0
+    pct = round(st["max_amount_ratio"] * 100)
+    if st["max_amount_level"] == "over":
+        title = f"1회 최대 납품요구금액을 넘었습니다 ({pct}%)"
+        tail = "쇼핑몰 판매가 중지될 수 있습니다."
+    else:
+        title = f"1회 최대 납품요구금액의 {pct}%까지 찼습니다"
+        tail = "넘으면 쇼핑몰 판매가 중지됩니다."
+    body = (f"영수증 처리 전 납품요구 {st['before_receipt_count']}건 합계 {st['before_receipt_amount']:,.0f}원 / "
+            f"한도 {st['max_request_amount']:,.0f}원. {tail} 납품이 끝난 건은 검사검수 신청과 물품납품영수증 처리를 마치세요.")
+    key = f"maxamt:{st['max_amount_level']}:{today:%Y-%m}"
+    made = 1 if db.add_event(conn, company_id, "todo", key, title, body) else 0
+    conn.commit()
+    return made
+
+
 BACKLOG_DAYS = 10
 
 
@@ -346,6 +368,7 @@ def sync_company(
         result.calls = client.calls - calls_before
         check_deadlines(conn, company_id, today, settings.deadline_alert_days)
         check_stale_steps(conn, company_id, today)
+        check_max_amount(conn, company_id, today)
         _quiet_backlog(conn, company_id, today, first_run=company["last_synced_date"] is None)
         result.events = (
             conn.execute("SELECT COUNT(*) AS n FROM events WHERE company_id=?", (company_id,)).fetchone()["n"] - events_before

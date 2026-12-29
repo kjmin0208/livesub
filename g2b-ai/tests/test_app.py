@@ -147,3 +147,15 @@ def test_tools_validate_input(env):
     assert not err and json.loads(text)["count"] == 5  # 지난 3건 + 7일 안 2건
     text, err = run_tool(conn, demo_id, "get_overview", {})
     assert not err and json.loads(text)["open_count"] == 7
+
+
+def test_company_max_request_amount(env):
+    with TestClient(create_app(env[0])) as client:
+        made = client.post("/api/companies", json={"name": "한도 회사", "max_request_amount": "50,000,000"}).json()
+        assert made["max_request_amount"] == 50_000_000
+        cid = made["id"]
+        assert client.patch(f"/api/companies/{cid}", json={"max_request_amount": ""}).json()["max_request_amount"] == 50_000_000
+        assert client.patch(f"/api/companies/{cid}", json={"max_request_amount": 0}).json()["max_request_amount"] is None
+        assert client.patch(f"/api/companies/{cid}", json={"max_request_amount": -1}).status_code == 422
+        ov = client.get(f"/api/companies/{cid}/overview").json()
+        assert ov["max_amount_level"] is None and ov["before_receipt_amount"] == 0

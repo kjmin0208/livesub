@@ -28,7 +28,8 @@ CLOSED = ("done", "canceled")
 # 납품기한을 챙겨야 하는 단계. 기한 안에 물품과 검사서류를 내고 검사검수를 신청해야
 # 지체가 아니므로(물품구매계약 일반조건 제12조, 조달청 특수조건 제10조), 신청 전까지가 대상이다.
 DEADLINE_OPEN = ("new", "accepted", "delivered")
-# 지체상금 추정에 쓰는 하루 요율(국가계약 물품 0.075%). 실제 요율은 계약서를 따른다. 상한은 30%.
+# 지체상금 추정에 쓰는 하루 요율. 국가계약법 시행규칙 제75조제2호의 물품 제조·구매 요율(1천분의 0.75)이다.
+# 지방계약법 시행규칙은 1천분의 0.8이고, 실제 요율은 계약서를 따른다. 상한 30%는 물품구매계약 일반조건.
 DELAY_RATE_PER_DAY = 0.00075
 DELAY_CAP = 0.30
 # 단계별로 담당자가 다음에 할 일
@@ -54,6 +55,11 @@ NEXT_SHORT = {
 }
 # 이 단계에 이만큼(일) 머물면 "아직 안 하셨어요" 알림을 한 번 보낸다.
 # 검사검수 신청 뒤 14일, 대금 청구 뒤 7일(5영업일)은 계약조건의 처리 기한을 넘긴 경우다.
+# 영수증 처리 전인 납품요구 합계가 1회 최대 납품요구금액의 이 비율을 넘으면 미리 알린다.
+# 넘어서면 쇼핑몰 판매가 중지된다(물품 다수공급자계약 특수조건 제16조제1항제6호).
+MAX_AMOUNT_WARN = 0.8
+BEFORE_RECEIPT = ("new", "accepted", "delivered", "inspection")
+
 STALE_DAYS = {"new": 2, "delivered": 2, "inspection": 14, "receipt": 3, "billed": 7}
 STALE_NOTE = {
     "inspection": "검사 기한(14일)이 지났습니다. 수요기관에 검사·검수 진행을 확인해 보세요.",
@@ -246,6 +252,9 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.executescript(SCHEMA)
     # 예전 단계 이름 정리: '납품 준비'는 '접수 완료'에 합쳤다.
     conn.execute("UPDATE delivery_requests SET status='accepted' WHERE status='preparing'")
+    # 나중에 생긴 칸: 계약서의 1회 최대 납품요구금액(원). 모르면 비워 둔다.
+    if "max_request_amount" not in {r["name"] for r in conn.execute("PRAGMA table_info(companies)")}:
+        conn.execute("ALTER TABLE companies ADD COLUMN max_request_amount INTEGER")
     conn.commit()
     return conn
 
@@ -298,8 +307,11 @@ def add_company(conn, name: str, bizno: str = "", *, is_demo: bool = False, **co
 
 
 def update_company(conn, company_id: int, **fields) -> None:
-    allowed = {"name", "bizno", "contact_name", "contact_email", "contact_phone", "webhook_url", "last_synced_date"}
+    allowed = {"name", "bizno", "contact_name", "contact_email", "contact_phone", "webhook_url", "last_synced_date",
+               "max_request_amount"}
     sets = {k: (digits(v) if k == "bizno" else v) for k, v in fields.items() if k in allowed and v is not None}
+    if "max_request_amount" in sets:  # 0은 '모름'으로 되돌린다는 뜻이다.
+        sets["max_request_amount"] = int(sets["max_request_amount"]) or None
     if not sets:
         return
     conn.execute(f"UPDATE companies SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), company_id))

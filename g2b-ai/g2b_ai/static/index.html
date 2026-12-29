@@ -116,6 +116,7 @@
   <h1>나라장터 납품 비서</h1>
   <label class="sub" for="company">회사</label>
   <select id="company"></select>
+  <button id="editCompany">회사 설정</button>
   <button id="addCompany">회사 추가</button>
   <span class="grow"></span>
   <span class="sub" id="lastSync"></span>
@@ -220,7 +221,8 @@
     <label class="field">담당자 이름<input name="contact_name"></label>
     <label class="field">알림 받을 이메일<input name="contact_email" type="email"></label>
     <label class="field">알림 받을 웹훅 주소 (슬랙·잔디 등, 선택)<input name="webhook_url" type="url"></label>
-    <div class="row"><button class="primary">등록</button><span class="sub">사업자등록번호가 없으면 회사 이름이 정확히 같은 건만 찾습니다.</span></div>
+    <label class="field">1회 최대 납품요구금액 (원, 선택)<input name="max_request_amount" inputmode="numeric" placeholder="다수공급자계약서에 적힌 금액. 넘으면 쇼핑몰 판매가 중지됩니다"></label>
+    <div class="row"><button class="primary" id="cSubmit">등록</button><span class="sub">사업자등록번호가 없으면 회사 이름이 정확히 같은 건만 찾습니다.</span></div>
   </form>
 </dialog>
 <div id="toast" role="status"></div>
@@ -272,15 +274,21 @@ function renderBanners() {
   if (!state.companies.length) out.push(`<div class="banner info">아직 등록된 회사가 없습니다. 위의 <b>회사 추가</b>를 눌러 회사 이름과 사업자등록번호를 넣어 주세요.</div>`);
   if (c && c.is_demo) out.push(`<div class="banner demo"><b>예시 자료입니다.</b> 화면을 미리 보기 위해 지어낸 회사·기관·금액이며 실제 조달 자료가 아닙니다.</div>`);
   if (c && !c.is_demo && !state.meta.has_service_key) out.push(`<div class="banner info"><b>아직 조달청 자료를 가져올 수 없습니다.</b> 공공데이터포털 인증키가 필요합니다.<ol><li>data.go.kr 에 가입합니다.</li><li>"조달청_나라장터쇼핑몰 품목정보 서비스"를 찾아 <b>활용신청</b>을 누릅니다(자동 승인).</li><li>마이페이지에서 인증키를 복사해 설정 파일(.env)의 DATA_GO_KR_SERVICE_KEY 에 넣고 다시 켭니다.</li></ol></div>`);
+  const ov = state.ov;
+  if (c && ov && (ov.max_amount_level === "warn" || ov.max_amount_level === "over")) {
+    const pct = Math.round(ov.max_amount_ratio * 100);
+    out.push(`<div class="banner ${ov.max_amount_level === "over" ? "err" : "demo"}"><b>${ov.max_amount_level === "over" ? "1회 최대 납품요구금액을 넘었습니다" : "1회 최대 납품요구금액에 가까워졌습니다"} (${pct}%).</b> 영수증 처리 전 ${ov.before_receipt_count}건 합계 ${won(ov.before_receipt_amount)} / 한도 ${won(ov.max_request_amount)}. 넘으면 쇼핑몰 판매가 중지되니, 납품이 끝난 건은 검사검수 신청과 물품납품영수증 처리를 마치세요.</div>`);
+  }
   $("banners").innerHTML = out.join("");
+  $("editCompany").disabled = !c || !!c.is_demo;
   $("syncBtn").disabled = !c || !!c.is_demo || !state.meta.has_service_key;
 }
 
 async function refresh() {
-  renderBanners();
+  state.ov = null; renderBanners();
   if (state.companyId == null) { $("rows").innerHTML = ""; $("empty").hidden = false; $("empty").textContent = "회사를 먼저 등록해 주세요."; return; }
   const [ov, all, events] = await Promise.all([api(`${base()}/overview`), api(`${base()}/requests`), api(`${base()}/events`)]);
-  state.all = all;
+  state.all = all; state.ov = ov; renderBanners();
   $("tOpen").textContent = ov.open_count; $("tAmount").textContent = won(ov.open_amount);
   $("tNew").textContent = ov.new_count; $("tSoon").textContent = ov.due_soon_count; $("tOver").textContent = ov.overdue_count; $("tAll").textContent = all.length;
   const ls = ov.last_sync;
@@ -447,12 +455,25 @@ $("kwForm").onsubmit = async (e) => {
 };
 $("kwChips").onclick = async (e) => { const b = e.target.closest("button[data-kw]"); if (!b) return; try { await api(`${base()}/keywords/${b.dataset.kw}`, { method: "DELETE" }); await loadOpps(); } catch (err) { toast(err.message); } };
 $("oppRows").onclick = async (e) => { const b = e.target.closest("button[data-opp]"); if (!b) return; try { await api(`${base()}/opportunities/${b.dataset.opp}/dismiss`, { method: "POST" }); await loadOpps(); } catch (err) { toast(err.message); } };
-$("addCompany").onclick = () => $("companyDlg").showModal();
+function openCompany(edit) {
+  const f = $("companyForm"); f.reset(); state.editing = edit ? state.companyId : null;
+  $("cTitle").textContent = edit ? "회사 설정" : "회사 추가"; $("cSubmit").textContent = edit ? "저장" : "등록";
+  if (edit) { const c = company(); for (const el of f.elements) if (el.name) el.value = c[el.name] ?? ""; }
+  $("companyDlg").showModal();
+}
+$("addCompany").onclick = () => openCompany(false);
+$("editCompany").onclick = () => openCompany(true);
 $("cClose").onclick = () => $("companyDlg").close();
 $("companyForm").onsubmit = async (e) => {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
-  try { const c = await api("/api/companies", { method: "POST", body }); $("companyDlg").close(); e.target.reset(); await loadCompanies(c.id); await refresh(); toast("회사를 등록했습니다."); }
+  const edit = state.editing;
+  // 고칠 때 금액 칸을 비우면 '모름'으로 되돌린다.
+  if (edit != null && !String(body.max_request_amount || "").trim()) body.max_request_amount = 0;
+  try {
+    const c = await api(edit != null ? `/api/companies/${edit}` : "/api/companies", { method: edit != null ? "PATCH" : "POST", body });
+    $("companyDlg").close(); e.target.reset(); await loadCompanies(c.id); await refresh(); toast(edit != null ? "저장했습니다." : "회사를 등록했습니다.");
+  }
   catch (err) { toast(err.message); }
 };
 

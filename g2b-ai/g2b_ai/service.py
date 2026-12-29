@@ -19,6 +19,22 @@ def _with_dday(row, today: date) -> dict:
     return d
 
 
+def max_amount_status(conn, company_id: int, today: date | None = None) -> dict:
+    """영수증 처리 전인 납품요구 합계와 계약서의 1회 최대 납품요구금액을 견준다.
+
+    합계에는 납품기한이 지나지 않았고 물품납품영수증으로 끝나지 않은 건만 넣는다(특수조건 제16조제1항제6호).
+    """
+    today = today or db.today_kst()
+    rows = [_with_dday(r, today) for r in db.list_requests(conn, company_id, open_only=True)]
+    counted = [r for r in rows if r["status"] in db.BEFORE_RECEIPT and (r["days_left"] is None or r["days_left"] >= 0)]
+    total = sum(r["amt"] or 0 for r in counted)
+    limit = db.get_company(conn, company_id)["max_request_amount"]
+    ratio = round(total / limit, 3) if limit else None
+    level = None if ratio is None else "over" if ratio > 1 else "warn" if ratio >= db.MAX_AMOUNT_WARN else "ok"
+    return {"before_receipt_amount": total, "before_receipt_count": len(counted),
+            "max_request_amount": limit, "max_amount_ratio": ratio, "max_amount_level": level}
+
+
 def overview(conn, company_id: int, today: date | None = None) -> dict:
     today = today or db.today_kst()
     rows = [_with_dday(r, today) for r in db.list_requests(conn, company_id, open_only=True)]
@@ -36,6 +52,7 @@ def overview(conn, company_id: int, today: date | None = None) -> dict:
         "unread_events": len(db.list_events(conn, company_id, unread_only=True, limit=1000)),
         "last_sync": dict(last) if last else None,
         "calls_today": db.calls_today(conn, today),
+        **max_amount_status(conn, company_id, today),
     }
 
 

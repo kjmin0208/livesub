@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from . import db, market
-from .sync import check_deadlines, check_stale_steps, ingest, store_items
+from .sync import check_deadlines, check_max_amount, check_stale_steps, ingest, store_items
 
 DEMO_NAME = "예시상사(가상)"
 DEMO_BIZNO = "0000000000"
@@ -82,6 +82,7 @@ def load_demo(conn, today: date | None = None) -> int:
             conn.execute(f"DELETE FROM {table} WHERE company_id=?", (row["id"],))
         conn.execute("DELETE FROM companies WHERE id=?", (row["id"],))
     cid = db.add_company(conn, DEMO_NAME, DEMO_BIZNO, is_demo=True, contact_name="홍길동")
+    db.update_company(conn, cid, max_request_amount=90_000_000)  # 1회 최대 납품요구금액 경고가 보이도록
     company = db.get_company(conn, cid)
 
     lists, details, statuses = [], [], {}
@@ -119,6 +120,7 @@ def load_demo(conn, today: date | None = None) -> int:
                  ((today - timedelta(days=4)).isoformat() + "T09:00:00+09:00", cid))
     check_deadlines(conn, cid, today, (7, 3, 1, 0))
     check_stale_steps(conn, cid, today)
+    check_max_amount(conn, cid, today)
     _load_extras(conn, cid, today)
     conn.execute("UPDATE events SET notified_at=? WHERE company_id=?", (db.now_iso(), cid))
     conn.commit()

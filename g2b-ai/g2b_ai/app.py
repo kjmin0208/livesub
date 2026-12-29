@@ -31,6 +31,14 @@ def _check_webhook(value: str | None) -> str | None:
     return value
 
 
+def _blank_to_none(value):
+    """화면의 빈칸과 쉼표 섞인 금액을 받아 준다."""
+    if isinstance(value, str):
+        value = value.replace(",", "").replace("원", "").strip()
+        return value or None
+    return value
+
+
 class CompanyIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     bizno: str = ""
@@ -38,8 +46,10 @@ class CompanyIn(BaseModel):
     contact_email: str = ""
     contact_phone: str = ""
     webhook_url: str = ""
+    max_request_amount: int | None = Field(default=None, ge=0, le=10**13)
 
     _webhook = field_validator("webhook_url")(_check_webhook)
+    _amount = field_validator("max_request_amount", mode="before")(_blank_to_none)
 
 
 class CompanyPatch(BaseModel):
@@ -49,8 +59,10 @@ class CompanyPatch(BaseModel):
     contact_email: str | None = None
     contact_phone: str | None = None
     webhook_url: str | None = None
+    max_request_amount: int | None = Field(default=None, ge=0, le=10**13)
 
     _webhook = field_validator("webhook_url")(_check_webhook)
+    _amount = field_validator("max_request_amount", mode="before")(_blank_to_none)
 
 
 class StatusIn(BaseModel):
@@ -157,7 +169,11 @@ def create_app(settings: Settings | None = None, *, assistant: Assistant | None 
     @app.post("/api/companies")
     def add_company(body: CompanyIn):
         with open_db() as conn:
-            cid = db.add_company(conn, **body.model_dump())
+            data = body.model_dump()
+            limit = data.pop("max_request_amount")
+            cid = db.add_company(conn, **data)
+            if limit:
+                db.update_company(conn, cid, max_request_amount=limit)
             return dict(db.get_company(conn, cid))
 
     @app.patch("/api/companies/{company_id}")

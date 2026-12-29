@@ -207,3 +207,48 @@ def test_market_rows_are_collected_during_sync(conn):
     market.add_keyword(conn, cid, "의자")
     sync_company(conn, client(FakeApi(rows, DETAIL)), cid, settings(), start=date(2025, 6, 24), end=date(2025, 6, 30), today=date(2025, 7, 2))
     assert market.market_overview(conn, cid, days=30, today=date(2025, 7, 2))["suppliers"][0]["name"] == "무관업체"
+
+
+def test_max_request_amount_warning():
+    """영수증 처리 전 합계가 1회 최대 납품요구금액의 80%를 넘으면 한 번, 넘어서면 다시 한 번 알린다."""
+    from g2b_ai import demo, service
+    from g2b_ai.sync import check_max_amount
+
+    conn = db.connect(":memory:")
+    today = date(2026, 12, 29)
+    cid = demo.load_demo(conn, today=today)
+    st = service.max_amount_status(conn, cid, today)
+    # 납품기한이 지난 건과 영수증 뒤 단계는 합계에서 빠진다.
+    rows = service.requests(conn, cid, today=today)
+    expect = sum(r["amt"] for r in rows if r["status"] in db.BEFORE_RECEIPT and r["days_left"] >= 0)
+    assert st["before_receipt_amount"] == expect > 0
+    assert st["max_amount_level"] == "warn"
+    assert service.overview(conn, cid, today)["max_amount_level"] == "warn"
+
+    conn.execute("DELETE FROM events WHERE company_id=?", (cid,))
+    assert check_max_amount(conn, cid, today) == 1
+    assert check_max_amount(conn, cid, today) == 0  # 같은 달에는 다시 알리지 않는다
+
+    db.update_company(conn, cid, max_request_amount=int(expect * 0.5))
+    assert service.max_amount_status(conn, cid, today)["max_amount_level"] == "over"
+    assert check_max_amount(conn, cid, today) == 1
+
+    db.update_company(conn, cid, max_request_amount=0)  # 0은 '모름'
+    st = service.max_amount_status(conn, cid, today)
+    assert st["max_request_amount"] is None and st["max_amount_level"] is None
+    assert check_max_amount(conn, cid, today) == 0
+
+
+def test_old_database_gets_new_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.sqlite3"
+    conn = db.connect(path)
+    conn.close()
+    raw = sqlite3.connect(path)
+    raw.execute("ALTER TABLE companies DROP COLUMN max_request_amount")
+    raw.commit(); raw.close()
+    conn = db.connect(path)
+    cid = db.add_company(conn, "가나다")
+    db.update_company(conn, cid, max_request_amount=1000)
+    assert db.get_company(conn, cid)["max_request_amount"] == 1000
