@@ -1,7 +1,0 @@
-.gradle/
-build/
-local.properties
-*.iml
-.idea/
-# 음성 인식 모델은 빌드할 때 내려받습니다
-app/src/main/assets/model-en/
